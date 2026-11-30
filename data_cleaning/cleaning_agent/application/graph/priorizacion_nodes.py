@@ -15,6 +15,7 @@ from typing import Any
 
 from langgraph.types import interrupt
 
+from cleaning_agent.application.graph.gold_nodes import prefilter_clients
 from cleaning_agent.application.graph.nodes import (
     Dependencies,
     NodeFn,
@@ -106,11 +107,15 @@ def _cleaned_blob(deps: Dependencies, state: CleaningState) -> str | None:
 
 def _notes(state: CleaningState) -> list[str]:
     if without_prospects(state):
+        package = (
+            "el paquete gold usa la base de clientes del pre-filtro"
+            if prefilter_clients(state)
+            else "sin base de clientes no se arma el paquete gold"
+        )
         return [
             (
                 "Sin Datamatch: la entrada es el CSV limpio, que todavía incluye los "
-                "clientes que el bottler ya tiene; después de la priorización no se arma "
-                "el paquete gold."
+                f"clientes que el bottler ya tiene; {package}."
             )
         ]
     return []

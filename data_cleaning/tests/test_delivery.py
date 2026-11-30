@@ -2,12 +2,18 @@
 
 import dataclasses
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
+import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 
-from cleaning_agent.application.graph.builder import build_graph
+from cleaning_agent.application.graph.builder import (
+    _after_upload_priorizacion,
+    build_graph,
+)
+from cleaning_agent.application.graph.gold_nodes import gold_request
 from cleaning_agent.application.graph.nodes import Dependencies
+from cleaning_agent.application.graph.state import CleaningState
 from cleaning_agent.application.graph.warehouse_nodes import cleaned_dataplor
 from cleaning_agent.entrypoints.cli import run_resume as cli_resume
 from tests.fakes import (
@@ -387,7 +393,7 @@ def test_skipping_datamatch_goes_to_priorizacion_on_the_cleaned_csv():
 
     steps = {s["step"]: s["status"] for s in done["steps"]}
     assert steps["upload_priorizacion"] == steps["build_lineage"] == "done"
-    # The gold package needs the Datamatch client base: it is not built
+    # No Datamatch and no pre-filter client base: the gold package is not built
     assert steps["stage_gold_package"] != "done"
     assert not deps.gold_package.requests
 
@@ -426,3 +432,47 @@ def test_every_gold_package_sidecar_carries_the_vtm_section():
     assert all(tuple(m["vtm"]) == REGISTRY_FIELDS for m in gold)
     assert {m["vtm"]["High & Moderate No Match"] for m in gold} == {3}
     assert view["interrupt"]["qa"]["qa_ok"]
+
+
+def _skipped_state(clients_csv: str) -> dict[str, Any]:
+    return {
+        "run_id": "t1",
+        "country": "bo",
+        "bottler": "embol",
+        "datamatch_skipped": True,
+        "inputs": {"clients_csv": clients_csv} if clients_csv else {},
+        "priorizacion": {
+            "run": True,
+            "base_config": "bolivia_embol.yaml",
+            "period": "202611",
+            "input_blob": "prospecting-data/silver/x.csv",
+            "output_dir": "bronze/ko/bo/embol/providers/p/20261118",
+        },
+        "priorizacion_outputs": [
+            "prospecting-data/bronze/ko/bo/embol/providers/p/20261118/1_priority.csv",
+            "prospecting-data/bronze/ko/bo/embol/providers/p/20261118/final.csv",
+        ],
+    }
+
+
+def test_without_datamatch_the_package_uses_the_prefilter_client_base():
+    deps, *_ = make_deps()
+    clients = "data/raw/bo/embol/insumos/clientes.csv"
+
+    request = gold_request(
+        deps, cast(CleaningState, _skipped_state(clients)), Path("g")
+    )
+
+    assert request.clients_file == clients and request.matched == 0
+    assert request.clients_total == 4  # rows of the client base (fake staging)
+    upload_done = cast(CleaningState, {**_skipped_state(clients), "status": "uploaded"})
+    assert _after_upload_priorizacion(upload_done) == "continue"
+
+
+def test_without_datamatch_nor_client_base_the_run_ends_after_priorizacion():
+    deps, *_ = make_deps()
+    state = cast(CleaningState, {**_skipped_state(""), "status": "uploaded"})
+
+    assert _after_upload_priorizacion(state) == "lineage"
+    with pytest.raises(ValueError, match="no client base"):
+        gold_request(deps, state, Path("g"))

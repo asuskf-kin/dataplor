@@ -38,6 +38,11 @@ from cleaning_agent.domain.warehouse import Layer, layer_prefix
 GOLD_ERRORS = (ValueError, OSError, RuntimeError, KeyError)
 
 
+def prefilter_clients(state: CleaningState) -> str:
+    """Local client base of the 'client bottler' pre-filter ('' in the other modes)."""
+    return str((state.get("inputs") or {}).get("clients_csv") or "")
+
+
 def gold_request(
     deps: Dependencies, state: CleaningState, out_dir: Path
 ) -> GoldPackageRequest:
@@ -47,17 +52,28 @@ def gold_request(
     if deliverable is None or decision.period is None:
         raise ValueError("priorización has no deliverable to package")
     history = [dict(h) for h in state.get("datamatch_history") or []]
-    if not history:
-        raise ValueError("no Datamatch step: the client base and matches are unknown")
+    if history:
+        # The state holds JSON values: counts come back as plain ints written by the loop
+        matched = sum(int(str(h.get("clientes_con_match", 0))) for h in history)
+        clients_file = str(history[0]["clients_file"])
+        clients_total = int(str(history[0]["clientes_inicio"]))
+    else:
+        # Datamatch skipped (user, 2026-11-18): the client base of the pre-filter gives
+        # the nearest client; nothing was matched, so known clients stay in the results
+        clients_file = prefilter_clients(state)
+        if not clients_file:
+            raise ValueError(
+                "no Datamatch step and no client base: nearest clients are unknown"
+            )
+        matched = 0
+        clients_total = deps.staging.count_rows(clients_file)
     country, bottler = state.get("country", ""), state.get("bottler", "")
-    # The state holds JSON values: counts come back as plain ints written by the loop
-    matched = sum(int(str(h.get("clientes_con_match", 0))) for h in history)
     scored_local = deps.mirror_root / deliverable[1]
     scored_rows = deps.staging.count_rows(str(scored_local))
     label = bottler_folder(bottler).replace("_", " ").title()
     return GoldPackageRequest(
         scored_file=str(scored_local),
-        clients_file=str(history[0]["clients_file"]),
+        clients_file=clients_file,
         territory_geojson=str((state.get("inputs") or {}).get("geojson") or ""),
         out_dir=out_dir,
         bottler=bottler_folder(bottler),
@@ -68,7 +84,7 @@ def gold_request(
         country_label=country_name(country).title(),
         period=decision.period,
         period_label=period_label(decision.period),
-        clients_total=int(str(history[0]["clientes_inicio"])),
+        clients_total=clients_total,
         dataplor_total=scored_rows + matched,
         matched=matched,
         run_name=state["run_id"],
@@ -158,6 +174,15 @@ def write_package_sidecars(
             )
         ]
         if result.client_coordinates_swapped
+        else []
+    ) + (
+        [
+            (
+                "Sin Datamatch: los resultados incluyen puntos que el bottler ya tiene "
+                "como clientes; el cliente más cercano sale de la base del pre-filtro."
+            )
+        ]
+        if not state.get("datamatch_history")
         else []
     )
     if alerts:

@@ -76,11 +76,14 @@ class FileGoldPackage:
         wanted = [cols.id, cols.latitude, cols.longitude, *cols.reference, cols.city]
         path = resolve(self.project_root, request.clients_file)
         available = pl.scan_csv(path, infer_schema=False).collect_schema().names()
-        missing = [c for c in dict.fromkeys(wanted) if c not in available]
+        # Bottlers spell the same columns in either case (Andina pos_id, Embol POS_ID)
+        by_lower = {name.lower(): name for name in available}
+        missing = [c for c in dict.fromkeys(wanted) if c.lower() not in by_lower]
         if missing:
             raise GoldPackageError(f"client base has no column(s) {missing}")
-        clients = pl.read_csv(
-            path, infer_schema=False, columns=list(dict.fromkeys(wanted))
+        source = {by_lower[c.lower()]: c for c in dict.fromkeys(wanted)}
+        clients = pl.read_csv(path, infer_schema=False, columns=list(source)).rename(
+            source
         )
         lat = pl.col(cols.latitude).cast(pl.Float64, strict=False)
         lon = pl.col(cols.longitude).cast(pl.Float64, strict=False)

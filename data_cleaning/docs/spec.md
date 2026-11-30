@@ -115,9 +115,11 @@ close they are to current routes — and deliver it to the warehouse and to the 
   '{"filtrar_a_base": true}'`) the result rows whose client is not in `clients_file` are dropped before
   matching; the count is kept as `clientes_fuera_de_base` and shown as an alert on the step QA page.
 - Optional: `{"skip": true}` at `front_datamatch` skips Datamatch. With no step done, the flow goes
-  straight to priorización on the silver cleaned CSV (it still holds the bottler's known clients) and
-  ends with the lineage: no gold prospects and no gold package (they need the client base). After one
-  or more steps, skip works like "done".
+  straight to priorización on the silver cleaned CSV (it still holds the bottler's known clients); no
+  gold prospects. The gold package is built only in 'client bottler' mode, with the pre-filter's client
+  base for the nearest client (matched = 0, alert in its metadata); in the other modes the run ends with
+  the lineage. After one or more steps, skip works like "done".
+- Client columns of the gold package are matched case-insensitively (Embol `POS_ID` = `pos_id`).
 
 ### 4.3b Prospection QA (after the last Datamatch step)
 User, 2026-11-23 ("agrega este qa después de pasar los pasos"), adapted from the `prospection-qa` skill.

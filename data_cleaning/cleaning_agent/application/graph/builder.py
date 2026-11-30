@@ -210,8 +210,13 @@ def _after_ask_validate_clients(max_attempts: int) -> Callable[[CleaningState], 
 
 def _after_upload_priorizacion(state: CleaningState) -> str:
     route = _after_layer_upload(state)
-    # The gold package needs the client base and matches of Datamatch
-    if route == "continue" and prioritization.without_prospects(state):
+    # The gold package needs a client base: Datamatch's, or the 'client bottler'
+    # pre-filter's when Datamatch was skipped (user, 2026-11-18)
+    if (
+        route == "continue"
+        and prioritization.without_prospects(state)
+        and not gold.prefilter_clients(state)
+    ):
         return "lineage"
     return route
 

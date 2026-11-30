@@ -134,7 +134,7 @@
   y después de subir la priorización termina en `build_lineage`. Con pasos hechos, equivale a "ya estamos".
 - Por qué: la persona pidió priorizar Bolivia/Embol sin esperar el Datamatch del Front.
 - Costo: esa priorización incluye los clientes que el bottler ya tiene (no son prospectos) y no hay
-  paquete gold, porque necesita la base de clientes y los matches. La pregunta de priorización lo avisa en
+  prospectos gold. Paquete gold: solo en modo client bottler (ver 2026-11-18). La pregunta de priorización lo avisa en
   `notes`.
 - La entrada sale de la ruta del espejo (`data/<blob>` = `prospecting-data/<blob>`), no de `uploaded`,
   que solo guarda la última subida.
@@ -426,3 +426,13 @@
   este proceso sin necesidad de esta sesión"; el arreglo de Andina 20261123 no debe depender de un script de la sesión.
   `--clientes-crudos` existe porque los hilos que validaron clientes con `clean-clients` no guardaron la base cruda.
   Andina 20261123 regenerado en local con la base `prospecting-data/drop_zone/ko/ar/andina/clients_bottler/20261020/Listado clientes Andina.csv`.
+## 2026-11-18 · Paquete gold sin Datamatch (Bolivia/Embol)
+
+- Qué: si se saltó Datamatch y la corrida usó el pre-filtro por client bottler, el paquete gold (KO /
+  BOTTLER, Excel, mapas, deck) se arma con esa base de clientes: cliente más cercano y área de 300 m;
+  `matched = 0` y `clientes_total` = filas de la base. Sin base de clientes, la corrida termina en el linaje.
+- Por qué: la persona pidió terminar Bolivia/Embol con mapas y CSV sin hacer Datamatch.
+- Costo: los resultados incluyen puntos que ya son clientes del bottler; el metadata del paquete lo marca
+  en `alertas`.
+- Las columnas de la base de clientes se buscan sin distinguir mayúsculas: Embol manda `POS_ID`,
+  `POS_LATITUDE`…, la config las nombra en minúsculas.

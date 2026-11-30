@@ -103,8 +103,9 @@ base of step 1. The country polygon is read from `data/reference/limites/<pais>/
 4. Next step: upload the reduced base (`clients_bottler_<bottler>_pasoN.csv`, already in silver) to the
    Front as the client base and repeat. When no further step is needed, answer "done".
 5. No Datamatch this time: answer `{"skip": true}` at step 11. Priorización (step 15) then reads the
-   silver cleaned CSV, which still includes the bottler's current clients; steps 12–14 and the gold
-   package (17) do not run.
+   silver cleaned CSV, which still includes the bottler's current clients; steps 12–14 do not run.
+   The gold package (17) is built only if the run used the 'client bottler' pre-filter (its client base
+   gives the nearest client); otherwise the run ends after priorización.
 
 ---
 

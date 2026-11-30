@@ -448,3 +448,20 @@ def test_flat_text_turns_json_and_free_text_into_one_safe_field():
     assert flat_text('Bar "El Sol", Centro\nLocal 2') == "Bar 'El Sol' - Centro Local 2"
     assert flat_text("08:00-20:00") == "08:00-20:00"
     assert flat_text(None) is None
+
+
+def test_client_columns_match_in_any_case(tmp_path: Path, request_: GoldPackageRequest):
+    # Embol sends POS_ID, POS_LATITUDE...; the config names them in lower case
+    clients = _clients()
+    clients.rename({c: c.upper() for c in clients.columns}).write_csv(
+        tmp_path / "clients.csv"
+    )
+
+    FileGoldPackage(tmp_path, BRAND, TEMPLATE).build(request_)
+
+    bottler = pl.read_csv(
+        request_.out_dir / "results_bottler" / request_.names()["bottler_csv"],
+        infer_schema=False,
+    )
+    first = bottler.filter(pl.col("dataplor_id") == "dp0").row(0, named=True)
+    assert first["ref_pos_id_cercano"] == "c1"
