@@ -153,7 +153,14 @@ def make_stage_bronze(deps: Dependencies) -> NodeFn:
         try:
             # Layer files are Parquet (user rule); the pipeline keeps reading its CSV
             mirrored = deps.staging.mirror(source, local_dir / f"{name}.parquet")
-            qa = prefilter_qa(counts, deps.staging.count_rows(mirrored))
+            raw_by_category = prefilter.get("removed_by_category")
+            by_category = {
+                str(k): int(v)
+                for k, v in (
+                    raw_by_category if isinstance(raw_by_category, dict) else {}
+                ).items()
+            }
+            qa = prefilter_qa(counts, deps.staging.count_rows(mirrored), by_category)
         except (OSError, ValueError, RuntimeError) as exc:
             _logger(state).error("Bronze staging failed: %s", exc)
             return {"status": "failed", "error": f"Bronze ({source}): {exc}"}

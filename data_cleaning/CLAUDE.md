@@ -4,7 +4,8 @@ Agentic flow with human-in-the-loop: LangGraph + Pydantic, clean/hexagonal archi
 Claude Code is the harness (skill `/limpiar-dataplor`); there are no Claude API calls in the code.
 One cycle: intake → bronze → Front → cleaning (modules 1-7, 7 = Airbnb, always) → franchises → silver → client
 validation (mandatory, with the bottler's territory GeoJSON) → Datamatch loop → gold prospects → priorización →
-gold delivery package (KO / BOTTLER, Excel, maps, deck, registro de prospección) → lineage.
+gold delivery package (KO / BOTTLER, Excel, maps, deck, registro de prospección) → sales priority (optional,
+scoring repo run as it is, every input file required) → lineage.
 State between sessions: `data/runs/<thread>/PROGRESS.md` (where a run stands), `DECISIONS.md` (why), memory not needed.
 
 Docs: `docs/runbook.md` (operator), `docs/spec.md` (rules), `docs/dwh-paths.md` (every path),
@@ -26,7 +27,7 @@ Docs: `docs/runbook.md` (operator), `docs/spec.md` (rules), `docs/dwh-paths.md` 
 ```bash
 uv run pytest -q
 uvx ruff check cleaning_agent tests
-uv run --with mypy --with pandas-stubs --with pyarrow-stubs --with types-PyYAML --with types-openpyxl mypy cleaning_agent/application cleaning_agent/adapters cleaning_agent/domain/models.py cleaning_agent/domain/lineage.py cleaning_agent/domain/qa.py cleaning_agent/domain/warehouse.py cleaning_agent/domain/patterns_policy.py cleaning_agent/domain/storage_errors.py cleaning_agent/domain/franchises.py cleaning_agent/domain/datamatch_steps.py cleaning_agent/domain/datamatch_thresholds.py cleaning_agent/domain/priorizacion.py cleaning_agent/domain/gold_package.py cleaning_agent/domain/clients_bottler.py cleaning_agent/domain/dwh_paths.py cleaning_agent/domain/prospection_qa.py cleaning_agent/domain/upstream.py cleaning_agent/domain/registry.py cleaning_agent/domain/cleaning/lodging_filter.py cleaning_agent/entrypoints cleaning_agent/wiring.py cleaning_agent/observability.py cleaning_agent/settings.py --ignore-missing-imports --strict --follow-imports=silent
+uv run --with mypy --with pandas-stubs --with pyarrow-stubs --with types-PyYAML --with types-openpyxl mypy cleaning_agent/application cleaning_agent/adapters cleaning_agent/domain/models.py cleaning_agent/domain/lineage.py cleaning_agent/domain/qa.py cleaning_agent/domain/warehouse.py cleaning_agent/domain/patterns_policy.py cleaning_agent/domain/storage_errors.py cleaning_agent/domain/franchises.py cleaning_agent/domain/datamatch_steps.py cleaning_agent/domain/datamatch_thresholds.py cleaning_agent/domain/priorizacion.py cleaning_agent/domain/sales_priority.py cleaning_agent/domain/gold_package.py cleaning_agent/domain/clients_bottler.py cleaning_agent/domain/dwh_paths.py cleaning_agent/domain/prospection_qa.py cleaning_agent/domain/upstream.py cleaning_agent/domain/registry.py cleaning_agent/domain/cleaning/lodging_filter.py cleaning_agent/entrypoints cleaning_agent/wiring.py cleaning_agent/observability.py cleaning_agent/settings.py --ignore-missing-imports --strict --follow-imports=silent
 ```
 
 ## Layers (dependencies point inwards)

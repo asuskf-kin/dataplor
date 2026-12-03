@@ -26,7 +26,7 @@ close they are to current routes — and deliver it to the warehouse and to the 
 - **Brand**: every HTML/PDF/Excel/deck follows the Kin brand (fonts, tokens, logo files, never the
   "Let knowledge in" tagline). **Maps never call an API**.
 
-## 3. Flow (54 steps)
+## 3. Flow (59 steps)
 
 `*` = waits for the person. Status of every step: `data/runs/<thread>/PROGRESS.md`.
 
@@ -46,6 +46,7 @@ close they are to current routes — and deliver it to the warehouse and to the 
 | Gold prospects | `stage_prospects` → `confirm_prospects*` → `upload_prospects` |
 | Priorización | `ask_priorizacion*` → `run_priorizacion` → `stage_priorizacion` → `confirm_priorizacion*` → `upload_priorizacion` |
 | Gold package | `stage_gold_package` → `confirm_gold_package*` → `upload_gold_package` |
+| Sales priority (optional) | `ask_sales_priority*` → `run_sales_priority` → `stage_sales_priority` → `confirm_sales_priority*` → `upload_sales_priority` (asked once the rest is done; `{"run": false}` skips it) |
 | Close | `build_lineage` |
 
 ## 4. Steps and rules
@@ -54,7 +55,15 @@ close they are to current routes — and deliver it to the warehouse and to the 
 - Intake order is fixed: country ISO 2 → bottler → tradicional/moderno → on/off premise/ambos → raw path.
 - Pre-filter modes: **distancia** (points inside the territory GeoJSON) or **client bottler** (points within
   `radius_m` of a client). Both keep only active + open points and stream the parquet in batches.
-- Bronze QA: rows read = removed (by reason) + kept; the file has the kept rows.
+- Both also drop the points whose category cannot sell beverages (`exclude_non_beverage`, on by default;
+  `domain/beverage_categories.py`): every `business_category` of the groups `civil_society`, `healthcare`,
+  `professional_services`, `automotive_services`, `home_services`, `beauty` and `transportation_services`
+  except `KEEP_CATEGORIES` (pharmacy, rest/truck stops, social clubs, confectionery…), plus the listed
+  categories of mixed groups (clothing or hardware stores, playgrounds, tour agencies, `vacation_rental`…).
+  A category not listed in a mixed group stays; a point without `business_category` stays. Order per point:
+  coordinates → status → category → territory/radius, each removed point counted once.
+- Bronze QA: rows read = removed (by reason) + kept; the file has the kept rows. The QA page lists the
+  non-beverage points per `business_category`, and a check makes that list add up to its reason.
 
 ### 4.2 Cleaning (modules 1–7) and franchises
 | # | Module | Removes |
@@ -178,6 +187,39 @@ User, 2026-11-23 ("agrega este qa después de pasar los pasos"), adapted from th
   `probability_existence_cat` low < 0.40 ≤ moderate < 0.80 ≤ high). Step 2 = H3 hexagon, population,
   distances, mobility terciles (36 columns).
 - QA: step 1 rows ≤ prospects; step 2 rows = step 1; the 7 geo columns present.
+
+### 4.5b Sales priority (external repo, optional, last; user 2026-12-03)
+- Asked after everything else (gold package uploaded, or the run ended after priorización). The person chooses
+  whether to run it. First the agent checks that the repo is there (`sales_priority.repo_dir`, today the folder
+  `enterprise-ko-prospect_scoring-growth_potential_scoring-dev_amadeo` sent by its author; no git access yet):
+  `code_base/config.py`, scripts 1–6 and `8_merge_priority.py`. Missing repo → it cannot run.
+- Then it asks the path of **every** file (local or `<container>/<blob>`); any missing file, or a file without a
+  column the repo reads, is asked again — it never runs with a file missing:
+
+  | Input | Format | Columns the repo reads |
+  |---|---|---|
+  | `sales_file` | CSV (comma) | `pos_id`, `avg_per_year`, `avg_per_month` (annual / monthly physical cases per client) |
+  | `clients_file` | CSV | `pos_id` + the channel column (`client_channel_column`; `sales_priority.channels.<bottler>.column`) |
+  | `datamatch_file` | CSV | `dataplor_id`, `pos_id`, `match_no_match` |
+  | `dataplor_file` | CSV | `dataplor_id`, `pos_id`, name, address, lat/long, `business_category`, `match_no_match`, `historical_popularity_scores`, `historical_sentiment_scores`, `number_of_reviews`, the 7 `*_hours` |
+  | `altscore_file` | Parquet | `pos_id` (= `dataplor_id`), `lat`/`latitude`, `lng`/`longitude` |
+  | `priority_file` | CSV | priorización step 2 (default): `dataplor_id`, name, address, lat/long, category, hours, `match_no_match`, `city`, `number_of_reviews`, `validity_score`, `channel_cat`, `historical_popularity_scores_in_last_6_months`, `weighted_combined_score`, `probability_existence_cat` |
+- Run: the repo runs as it is, in a child process with this project's environment
+  (`adapters/sales_priority_runner.py`): its `config.py` is loaded, every path is moved to
+  `data/runs/<thread>/sales_priority/` and the inputs, `USE_ALTSCORE_DATAPLOR = True`, `CLIENT_CHANNEL_COL` and the
+  bottler's `POS_CHANNEL_MAP` (when configured) set; then scripts 1–6 and 8 (paths of 8 set on the script).
+  `7_build_map.py` is not run: its map loads CARTO tiles from a CDN (maps never call an API). The repo's files
+  are never edited or written.
+- Model (repo): grade classifier (RandomForest) + sales regressor (GBR) trained on the matched clients' sales,
+  blended 50/50 with the channel × grade median. Step 8 keeps `no_match` prospects with existence high/moderate.
+- Deliverable: `sales_priority_<bottler>_<pais>_<fecha>.csv` (priority columns + `predicted_grade`,
+  `grade_confidence_pct`, `predicted_monthly_physical_case`, agent CSV rules) + the model reports
+  (`validation_report.png`, `feature_importance.png`, `01_grade_histogram.png`, `model_summary.txt`) in
+  `gold/ko/<pais>/<bottler>/prospecting-data/<fecha>/sales_priority/`. The intermediate files (they carry the
+  clients' sales) stay in the run folder and are never uploaded.
+- QA: rows > 0 and ≤ priority rows; `dataplor_id` + the 3 prediction columns present; one row per
+  `dataplor_id`; at least one prediction (share without prediction goes to `POR VERIFICAR`); grades only
+  Iron/Bronze/Silver/Gold; no client column (`pos_id`, sales).
 
 ### 4.6 Gold delivery package (modelled on the approved Golfo package)
 - **Nearest client** (haversine BallTree) for every prospect → `ref_<column>_cercano`, `dist_ref_m`.

@@ -42,6 +42,7 @@ from cleaning_agent.application.ports import (
     PrefilterPort,
     PriorizacionPort,
     ProspectionQaPort,
+    SalesPriorityPort,
     StoragePort,
 )
 from cleaning_agent.domain.cleaning.step_metrics import analyze_step_drop
@@ -148,6 +149,14 @@ class Dependencies:
     gold_client_columns: Mapping[str, Any] = field(default_factory=dict)
     # Gold folder of the prospects (user, 2026-11-11): entity prospecting-data
     prospects_template: str = "{layer}/ko/{pais}/{bottler}/prospecting-data/{fecha}"
+    # Sales priority (last, optional step; user 2026-12-03). None = not offered.
+    sales_priority: SalesPriorityPort | None = None
+    # Its outputs: a folder of the gold package (user, 2026-12-03)
+    sales_priority_folder: str = "sales_priority"
+    # Per bottler: client channel column and channel map (config.yaml sales_priority)
+    sales_priority_channels: Mapping[str, Mapping[str, Any]] = field(
+        default_factory=dict
+    )
     # Silver folder of each loop step; the step folder (paso1, ...) goes below it.
     # Entity data_match_process, not dataplor: it is the Front's Datamatch (user rule)
     qa_process_template: str = (

@@ -29,6 +29,9 @@ from cleaning_agent.domain.models import (
     ProspectsResult,
     QAExploreResult,
     QARunResult,
+    SalesPriorityResult,
+    SalesPriorityRun,
+    SalesPriorityStaged,
     StepMetric,
     UploadResult,
 )
@@ -700,4 +703,60 @@ class FakeProspectionQa:
             report=str(out / f"prospection_qa_report_{client}.html"),
             local_files=[str(out / "no_match_enriched.xlsx")],
             summary={"falsos_negativos": prepared.mistakes, "veredicto": "insufficient"},
+        )
+
+
+@dataclass
+class FakeSalesPriority:
+    """The scoring repo: present unless ``missing``; every column there unless
+    listed in ``absent``; ``leak`` puts a client column in the deliverable."""
+
+    missing: list[str] = field(default_factory=list)
+    absent: set[str] = field(default_factory=set)
+    leak: bool = False
+    runs: list[SalesPriorityRun] = field(default_factory=list)
+
+    def repo_dir(self) -> str:
+        return "../../scoring"
+
+    def missing_repo_files(self) -> list[str]:
+        return list(self.missing)
+
+    def columns(self, path: str) -> list[str]:
+        from cleaning_agent.domain.sales_priority import INPUTS
+
+        present = {c for spec in INPUTS for c in spec.columns}
+        present |= {"pos_channel", "lat", "lng"}
+        return sorted(present - self.absent)
+
+    def run(self, run: SalesPriorityRun) -> SalesPriorityResult:
+        self.runs.append(run)
+        return SalesPriorityResult(
+            deliverable=f"{run.work_dir}/predictions/sales_priority.csv",
+            predictions=f"{run.work_dir}/predictions/potential_sales_final.csv",
+            reports=[f"{run.work_dir}/reports/validation_report.png"],
+            log=f"{run.work_dir}/sales_priority.log",
+        )
+
+    def stage(
+        self,
+        result: SalesPriorityResult,
+        priority_file: str,
+        target_dir: Path,
+        name: str,
+    ) -> SalesPriorityStaged:
+        from cleaning_agent.domain.sales_priority import PREDICTION_COLUMNS
+
+        return SalesPriorityStaged(
+            files=[
+                str(target_dir / f"{name}.csv"),
+                str(target_dir / f"{name}_validation_report.png"),
+            ],
+            priority_rows=10,
+            rows=6,
+            predicted_rows=5,
+            duplicated_ids=0,
+            grades={"Gold": 2, "Iron": 3},
+            columns=["dataplor_id", *PREDICTION_COLUMNS]
+            + (["pos_id"] if self.leak else []),
         )

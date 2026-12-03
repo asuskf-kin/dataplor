@@ -1,5 +1,6 @@
 """PrefilterPort adapters: territory (GeoJSON) and bottler-client proximity."""
 
+from collections import Counter
 from pathlib import Path
 
 from cleaning_agent.adapters.filesystem import resolve
@@ -35,6 +36,7 @@ class TerritoryPrefilter:
 
     def run(self, inputs: OutputPaths, correlation_id: str) -> PrefilterResult:
         geo = _expect(inputs, GeojsonInputs)
+        by_category: Counter[str] = Counter()
         output_csv = resolve(self.project_root, geo.raw_csv)
         outside = (
             resolve(self.project_root, geo.output_csv).parent / OUTSIDE_FILE
@@ -55,13 +57,16 @@ class TerritoryPrefilter:
                 batch_size=geo.batch_size,
                 max_batches=geo.max_batches,
                 outside_output=outside,
+                exclude_non_beverage=geo.exclude_non_beverage,
             ),
             get_logger(correlation_id),
+            by_category,
         )
         return PrefilterResult(
             output_csv=str(output_csv),
             counts=counts,
             extra_outputs=[str(outside)] if outside else [],
+            removed_by_category=dict(by_category.most_common()),
         )
 
 
@@ -71,6 +76,7 @@ class ClientProximityPrefilter:
 
     def run(self, inputs: OutputPaths, correlation_id: str) -> PrefilterResult:
         cli = _expect(inputs, ClientInputs)
+        by_category: Counter[str] = Counter()
         output_csv = resolve(self.project_root, cli.raw_csv)
         counts = filter_dataplor_by_client_proximity(
             ClientProximityConfig(
@@ -85,7 +91,13 @@ class ClientProximityPrefilter:
                 only_active_open=cli.only_active_open,
                 batch_size=cli.batch_size,
                 max_batches=cli.max_batches,
+                exclude_non_beverage=cli.exclude_non_beverage,
             ),
             get_logger(correlation_id),
+            by_category,
         )
-        return PrefilterResult(output_csv=str(output_csv), counts=counts)
+        return PrefilterResult(
+            output_csv=str(output_csv),
+            counts=counts,
+            removed_by_category=dict(by_category.most_common()),
+        )

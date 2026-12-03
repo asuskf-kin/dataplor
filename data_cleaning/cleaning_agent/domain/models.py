@@ -19,6 +19,8 @@ from pydantic import (
     model_validator,
 )
 
+from cleaning_agent.domain.sales_priority import INPUT_KEYS as SALES_PRIORITY_INPUTS
+
 MAX_PATH_LENGTH = 1024
 # Azure container rules: 3-63 chars, lowercase letters, digits and single hyphens
 AZURE_CONTAINER = r"^(?!-)(?!.*--)[a-z0-9-]{3,63}(?<!-)$"
@@ -172,6 +174,8 @@ class _ParquetSource(_Answer):
         description="Raw Dataplor Parquet path or glob (part-*.parquet)"
     )
     only_active_open: bool = True
+    # Categories that do not sell beverages leave before bronze (domain/beverage_categories.py)
+    exclude_non_beverage: bool = True
     batch_size: PositiveInt = Field(200_000, le=2_000_000)
     max_batches: PositiveInt | None = Field(None, description="null = whole file")
 
@@ -239,6 +243,8 @@ class PrefilterResult(BaseModel):
     output_csv: str
     counts: dict[str, int]
     extra_outputs: list[str] = Field(default_factory=list)
+    # business_category -> points removed as non-beverage, most removed first (bronze QA)
+    removed_by_category: dict[str, int] = Field(default_factory=dict)
 
 
 class StepMetric(BaseModel):
@@ -640,6 +646,87 @@ class GoldPackageResult(BaseModel):
 class PriorizacionResult(BaseModel):
     config_path: str
     outputs: list[str]  # container/blob paths written by priorización
+
+
+SALES_PRIORITY_FILES = SALES_PRIORITY_INPUTS
+
+
+class SalesPriorityDecision(_Answer):
+    """Whether to run sales priority and the path of each file it needs (user,
+    2026-12-03: it never runs with a file missing)."""
+
+    run: bool
+    sales_file: str | None = Field(None, max_length=MAX_PATH_LENGTH)
+    clients_file: str | None = Field(None, max_length=MAX_PATH_LENGTH)
+    datamatch_file: str | None = Field(None, max_length=MAX_PATH_LENGTH)
+    dataplor_file: str | None = Field(None, max_length=MAX_PATH_LENGTH)
+    altscore_file: str | None = Field(None, max_length=MAX_PATH_LENGTH)
+    priority_file: str | None = Field(None, max_length=MAX_PATH_LENGTH)
+    # Column of the client base with the channel (pos_channel, pos_subchannel...)
+    client_channel_column: str | None = Field(
+        None, pattern=r"^[A-Za-z0-9_ -]{1,80}$"
+    )
+
+    @field_validator(*SALES_PRIORITY_FILES)
+    @classmethod
+    def _path(cls, value: str | None, info: ValidationInfo) -> str | None:
+        if value is None or value == "":
+            return None
+        suffixes = (".parquet",) if info.field_name == "altscore_file" else (".csv",)
+        return _check_path(value, suffixes)
+
+    @model_validator(mode="after")
+    def _complete(self) -> Self:
+        if not self.run:
+            return self
+        missing = [name for name in SALES_PRIORITY_FILES if getattr(self, name) is None]
+        if self.client_channel_column is None:
+            missing.append("client_channel_column")
+        if missing:
+            raise ValueError(
+                "sales priority needs every file to run; missing: " + ", ".join(missing)
+            )
+        return self
+
+    def files(self) -> dict[str, str]:
+        return {
+            name: str(getattr(self, name))
+            for name in SALES_PRIORITY_FILES
+            if getattr(self, name) is not None
+        }
+
+
+class SalesPriorityRun(BaseModel):
+    """One run of the scoring repo: local copies of its inputs and its work folder."""
+
+    inputs: dict[str, str]  # input key -> local file
+    work_dir: str
+    client_channel_column: str
+    # Client channel value -> on_premise | modern_trade | traditional_trade | other;
+    # empty = the repo's own map
+    channel_map: dict[str, str] = Field(default_factory=dict)
+    correlation_id: str
+
+
+class SalesPriorityResult(BaseModel):
+    """What the scoring repo left in the work folder (local paths)."""
+
+    deliverable: str  # priority file + predictions (8_merge_priority.py)
+    predictions: str  # every no-match prospect with its features (6_final_output.py)
+    reports: list[str]  # validation PNGs and model_summary.txt (5_analysis_output.py)
+    log: str
+
+
+class SalesPriorityStaged(BaseModel):
+    """Deliverable and reports copied to the gold mirror, with the figures of the QA."""
+
+    files: list[str]  # deliverable CSV first, then the reports
+    priority_rows: int
+    rows: int
+    predicted_rows: int
+    duplicated_ids: int
+    grades: dict[str, int]
+    columns: list[str]
 
 
 class ExecutiveReportOutcome(BaseModel):

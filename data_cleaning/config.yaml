@@ -95,6 +95,8 @@ territory_filter:
   # Propiedades del GeoJSON a copiar al output con prefijo territorio_ (ej. Arca: ["estado", "id"]).
   territory_columns: []
   only_active_open: true
+  # true = quita antes de bronze las categorías que no venden bebidas (domain/beverage_categories.py).
+  exclude_non_beverage: true
   batch_size: 200000
   # null = archivo completo. 2 = corrida de prueba rápida.
   max_batches: null
@@ -109,6 +111,7 @@ client_filter:
   client_lon_col: "Coord_X"
   radius_m: 900
   only_active_open: true
+  exclude_non_beverage: true
   batch_size: 200000
   max_batches: null
 
@@ -151,6 +154,22 @@ priorizacion:
   # Si repo_dir no existe, el harness lo clona de aquí al inicio de la corrida (skill limpiar-dataplor)
   repo_url: "https://github.com/asuskf-kin/Priorizacion_On_Premise.git"
   timeout_s: 3600
+
+# Sales priority (growth potential scoring, repo de Amadeo): último paso, opcional (usuario
+# 2026-12-03). Se corre tal cual desde su carpeta (code_base/config.py se lee y sus rutas se
+# cambian por las de la corrida; el repo no se edita), con el entorno de este proyecto. No corre
+# si falta el repo o cualquier archivo. Salidas: carpeta sales_priority/ del paquete gold.
+sales_priority:
+  repo_dir: "../../enterprise-ko-prospect_scoring-growth_potential_scoring-dev_amadeo"
+  code_dir: "code_base"
+  folder: "sales_priority"
+  timeout_s: 3600
+  # Por bottler: columna de canal de la base de clientes (CLIENT_CHANNEL_COL del repo) y,
+  # opcional, el mapa valor -> on_premise | modern_trade | traditional_trade | other
+  # (sin mapa se usa el POS_CHANNEL_MAP del repo). Sin entrada, la persona da la columna.
+  channels:
+    andina:
+      column: "pos_channel"
 
 # Paquete gold de entrega (modelo: paquete aprobado de Golfo). Va en la carpeta gold de los
 # prospectos: Excel de oportunidad + deck en la raíz, results_ko/ y results_bottler/ con su CSV

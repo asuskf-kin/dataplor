@@ -1,5 +1,36 @@
 # Decisions
 
+## 2026-12-03: Categorías que no venden bebidas salen antes de bronze
+
+- Qué: el pre-filtro (distancia y client bottler) quita los puntos cuya categoría no puede vender
+  bebidas (`domain/beverage_categories.py`), después del estado y antes del radio/territorio. El QA de
+  bronze los cuenta como motivo propio y los lista por `business_category`.
+- Por qué: en cl/embonor (hilo `dataplor-20261202-144051-d733`) el bronze llevaba al Front paraderos,
+  iglesias, condominios, doctores y talleres; la persona pidió quitarlos "como un paso antes de subir a
+  bronze". Grupos enteros (`main_category`) cubren la cola larga (> 4.000 categorías en Chile); en grupos
+  mixtos solo sale lo listado, para que un punto dudoso llegue al Front en vez de perderse.
+
+## 2026-12-03: Sales priority como último paso opcional
+
+- Qué: al terminar todo (paquete gold subido, o la corrida que acaba tras la priorización) el agente pregunta
+  si corre sales priority (growth potential scoring: grado Iron–Gold y cajas físicas por mes estimadas por
+  prospecto, entrenado con las ventas de los clientes con match). `{"run": false}` va al linaje.
+- Repo externo, corrido tal cual: "This is another repo run process". No hay acceso git todavía; es la carpeta
+  `enterprise-ko-prospect_scoring-growth_potential_scoring-dev_amadeo` que mandó su autor (`sales_priority.repo_dir`).
+  No tiene CLI y sus rutas (Venezuela) están en `code_base/config.py`: un proceso hijo carga ese config, cambia
+  sus rutas por las de la corrida y corre los scripts 1–6 y 8. El repo no se edita ni se escribe. Usa el entorno
+  de este proyecto (el repo no fija dependencias y todas las que usa ya están aquí).
+- "the agent first checks for this other repo to exist, then asks for the paths of each file that is required
+  for this sales priority. No run if any of these files are missing": sin repo solo se puede saltar; un archivo
+  que no existe, o sin una columna que el repo lee, se vuelve a preguntar. AltScore es obligatorio.
+- Salidas en `gold/ko/<pais>/<bottler>/prospecting-data/<fecha>/sales_priority/` (respuesta del usuario): CSV
+  entregable (reglas CSV del agente) + reportes del modelo, con sidecars. Los intermedios (traen ventas de
+  clientes) quedan en `data/runs/<hilo>/sales_priority/`.
+- `7_build_map.py` no corre: su mapa usa teselas de CARTO por CDN y los mapas no llaman APIs.
+- Pendiente de la persona: mapa de canales de Andina (`pos_channel`: TRADICIONAL, COMER & BEBER…) a
+  on_premise / traditional_trade / modern_trade; sin él el repo usa su `POS_CHANNEL_MAP` (Venezuela) y los
+  canales que no conoce quedan "other". `GRADE_TARGET_DIST` también sigue siendo el del repo.
+
 ## 2026-11-30: "Solo marcar" franquicias no las borra del CSV entregable
 
 - Qué: el reporte ejecutivo descuenta franquicias del CSV del canal (`…_<canal>_sin_franquicias.csv`) solo si en

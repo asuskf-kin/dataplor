@@ -19,6 +19,7 @@ Front and for priorización.
 | `Priorizacion_On_Premise` next to this repo | `ls ../../Priorizacion_On_Premise` | Path in `config.yaml` → `priorizacion.repo_dir`. Missing: `/limpiar-dataplor` clones it from `priorizacion.repo_url` (https://github.com/asuskf-kin/Priorizacion_On_Premise.git) and runs `uv sync` before the run starts. |
 | Azure credentials for **this** repo | `.env` with `AZURE_STORAGE_CONNECTION_STRING` (or `AZURE_STORAGE_ACCOUNT_URL` + `az login`) | Template: `.env.example`. Never commit `.env`; the agent never prints it. |
 | Azure credentials for **priorización** | its own `.env` (see its README) | Priorización reads and writes Azure itself. |
+| Sales priority repo (optional, last step) | `ls ../../enterprise-ko-prospect_scoring-growth_potential_scoring-dev_amadeo/code_base` | Path in `config.yaml` → `sales_priority.repo_dir`. No git access yet: it is the folder its author sent. Runs with this repo's environment; reads no `.env`. Missing: the step tells you and can only be skipped. |
 | Access to the Kin Front | https://kin-analytics.web.app/home | You run two Front steps by hand: Dataplor cleaning and Datamatch. |
 | Claude Code | the `/limpiar-dataplor` skill in `.claude/skills/` | Recommended way to run the agent: it asks you every question. |
 | LibreOffice (optional) | `soffice --version` | Only to preview the .pptx as PDF/PNG. |
@@ -63,7 +64,7 @@ Each row is one stop of the agent (`interrupt.kind`). "You" = the operator.
 | 2 | **¿Va a limpiar el Dataplor?** | sí por distancia (GeoJSON) · sí por client bottler · no | Decides the pre-filter. |
 | 3 | **Inputs**: GeoJSON of the territory or the client CSV | e.g. `prospection-datacleaning/global_geojson/Argentina_Andina.geojson` | Downloaded next to the raw (`data/raw/<pais>/<bottler>/insumos/`). |
 | 4 | **Plan** (mode, paths, modules 1–7) | approve, or change modules | The 8 cleaning steps come on by default (modules 1–6, channel filter 7, Airbnb 8 = module 7). Module 7 always runs, even if left out; module 0 (nightlife only) is opt-in and skips module 5. Pre-filter runs (minutes on a full country). |
-| 5 | **Bronze upload** — QA page + metadata of the pre-filtered parquet | approve / keep local | Uploaded to bronze + a copy beside the raw (`…/distance/<fecha>/`). |
+| 5 | **Bronze upload** — QA page + metadata of the pre-filtered parquet (removed by reason, and the categories that do not sell beverages one by one) | approve / keep local | Uploaded to bronze + a copy beside the raw (`…/distance/<fecha>/`). |
 | 6 | **Front (Dataplor)** — the agent gives you the bronze files | Run the Dataplor step in the Front, then give the result CSV path and its `json_config.json` | Default container: `prospection-datacleaning`. |
 | 7 | **Patterns** (only when the country file is missing or > 6 months old) | review Claude's diff of `patterns_<iso2>.py`, approve | Chain/franchise regex updated. |
 | 8 | **Franchise review** — Claude lists remaining franchises (OXXO, Costco…) | confirm the list, then *remove* yes/no | Marked rows; `_sin_franquicias.csv` (and the channel CSV without them) only when removed — "solo marcar" keeps them in every deliverable. The Airbnb points (module 7) are already out of it. |
@@ -78,6 +79,7 @@ Each row is one stop of the agent (`interrupt.kind`). "You" = the operator.
 | 15 | **Priorización** — config, period, input (the prospects), output dir | run (it writes to Azure itself, 15–50 min) | `bronze/ko/<pais>/<bottler>/providers/dataplor_on_premise_priority_<bottler>_<pais>/<fecha>/`. |
 | 16 | **Priorización metadata** — QA of both outputs | approve | Sidecars uploaded; the CSVs are verified, not re-sent. |
 | 17 | **Gold delivery package** — KO/BOTTLER CSVs and maps, opportunity Excel, deck | approve | `gold/…/prospecting-data/<fecha>/` + `results_ko/` + `results_bottler/`. Every sidecar carries the section `vtm` (the 16 fields of the team's log, spec §5.1). |
+| 18 | **Sales priority** (optional, last) — the agent checks the scoring repo is there, then asks the path of each file: sales (`pos_id`, `avg_per_year`, `avg_per_month`), client base + its channel column, Datamatch final, Dataplor with match/no_match, AltScore parquet, priorización step 2 (default) | `{"run": false}` to skip · `{"run": true, "sales_file": …, …}` | Runs 10–30 min in `data/runs/<thread>/sales_priority/`; a missing file or column is asked again. Then approve the upload to `gold/…/prospecting-data/<fecha>/sales_priority/` (CSV with grade and monthly physical cases + model reports). |
 | — | **Lineage** | — | `data/runs/<thread>/dataplor_pipeline_metadata.json`, with the `vtm` section first. |
 
 Every upload shows the files, the destination and the QA before anything leaves the machine. Answer
@@ -159,6 +161,7 @@ base of step 1. The country polygon is read from `data/reference/limites/<pais>/
 | Client validation asks again with "territorio_geojson" | no territory GeoJSON given or found | give `<container>/<blob>` of the bottler's territory (e.g. `prospection-datacleaning/global_geojson/Argentina_Andina.geojson`) or a local file. |
 | `paso 0` missing in the report | run without a bronze prefilter (mode "no") | expected: only "received from the Front" is known. |
 | "ya existe con otro contenido" at an upload | the blob exists with other bytes | answer `"replace": true` only if you mean to replace it. |
+| Sales priority asks again with "faltan columnas" | the file lacks a column the repo reads, or it is a `;` CSV | give a comma CSV with those columns (the repo's pandas reads comma only). |
 | Priorización CSVs "exist with other content" | priorización uploads without Content-MD5 | handled: only sidecars are uploaded, CSVs are verified by the download. |
 | Very few Datamatch matches, `distance_score` always 0 | client base with latitude/longitude swapped | the gold package detects and flags it; fix the column mapping in the Front JSON (latitude = the column that really holds latitudes) and rerun Datamatch. |
 | Map shows data on a plain gray background, note "Sin conexión" | no internet: the basemap tiles (Esri World Light Gray) did not load | open it with internet; hexagons, points and filters work offline. |
