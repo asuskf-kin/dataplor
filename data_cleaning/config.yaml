@@ -97,6 +97,7 @@ territory_filter:
   only_active_open: true
   # true = quita antes de bronze las categorías que no venden bebidas (domain/beverage_categories.py).
   exclude_non_beverage: true
+  exclude_modern_trade: false
   batch_size: 200000
   # null = archivo completo. 2 = corrida de prueba rápida.
   max_batches: null
@@ -112,6 +113,8 @@ client_filter:
   radius_m: 900
   only_active_open: true
   exclude_non_beverage: true
+  # Canal moderno (cadenas y formatos modernos): el agente lo propone en true cuando la corrida es tradicional.
+  exclude_modern_trade: false
   batch_size: 200000
   max_batches: null
 

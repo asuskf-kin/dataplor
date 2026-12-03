@@ -1,5 +1,23 @@
 # Decisions
 
+## 2026-12-03: Bronze genera el Excel custom_bcat (KEEP / DISCARD)
+
+- Qué: junto al parquet de bronze sale `<nombre>_custom_bcat.xlsx` con el formato del archivo que el equipo
+  arma a mano (custom_bcat Femsa Venezuela): KEEP (Included) y DISCARD (Excluded) lado a lado, por
+  business_category con conteo, más una hoja de canal moderno. Se sube con el bronze.
+- Por qué: la persona pidió "en la etapa de bronze genera ese excel"; la guía de prospección pide ese
+  Keep/Discard para el archivo de categorías del Front.
+
+## 2026-12-03: Corrida tradicional quita canal moderno antes de bronze
+
+- Qué: si la corrida es tradicional, el pre-filtro quita los puntos con cadena (`chain_name`/`chain_id`) y
+  los formatos modernos (supermercado, hipermercado, mall, tienda por departamento, outlet, mayorista,
+  club de precios), después del paso de categorías. Farmacias, bencineras y tiendas de conveniencia salen
+  solo si son de cadena. El formulario lo propone encendido (`exclude_modern_trade`) y se puede apagar.
+- Por qué: en cl/embonor el bronze tradicional llevaba 3.459 supermercados, 2.809 malls y 2.343 puntos de
+  cadena; la persona pidió "agrega un paso de filtrar canal moderno", como pide la guía de prospección
+  (paso 1, punto 4: supermercados y cadenas no son tradicional).
+
 ## 2026-12-03: Categorías que no venden bebidas salen antes de bronze
 
 - Qué: el pre-filtro (distancia y client bottler) quita los puntos cuya categoría no puede vender

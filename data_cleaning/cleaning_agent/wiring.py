@@ -6,6 +6,7 @@ from typing import Any
 
 from cleaning_agent.adapters.azure_storage import AzureBlobStorage
 from cleaning_agent.adapters.brand import KinBrand
+from cleaning_agent.adapters.category_report import FileCategoryReport
 from cleaning_agent.adapters.clients_bottler import ClientBottlerValidator
 from cleaning_agent.adapters.datamatch_steps import FileDatamatchSteps
 from cleaning_agent.adapters.dwh_paths import DwhPathResolver
@@ -130,6 +131,7 @@ def default_dependencies() -> Dependencies:
         front_container=str(RAW_SETTINGS["front_container"]),
         raw_local_dir=PROJECT_ROOT / str(RAW_SETTINGS["local_dir"]),
         staging=FileLayerStaging(brand, dwh_paths()),
+        category_report=FileCategoryReport(brand),
         gold_package=FileGoldPackage(
             PROJECT_ROOT,
             brand,

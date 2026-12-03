@@ -176,6 +176,9 @@ class _ParquetSource(_Answer):
     only_active_open: bool = True
     # Categories that do not sell beverages leave before bronze (domain/beverage_categories.py)
     exclude_non_beverage: bool = True
+    # Chains and modern formats leave before bronze; proposed on when the run is
+    # 'tradicional' (domain/modern_trade.py)
+    exclude_modern_trade: bool = False
     batch_size: PositiveInt = Field(200_000, le=2_000_000)
     max_batches: PositiveInt | None = Field(None, description="null = whole file")
 
@@ -245,6 +248,8 @@ class PrefilterResult(BaseModel):
     extra_outputs: list[str] = Field(default_factory=list)
     # business_category -> points removed as non-beverage, most removed first (bronze QA)
     removed_by_category: dict[str, int] = Field(default_factory=dict)
+    # business_category -> points removed as modern trade (bronze QA)
+    removed_modern: dict[str, int] = Field(default_factory=dict)
 
 
 class StepMetric(BaseModel):

@@ -37,6 +37,7 @@ class TerritoryPrefilter:
     def run(self, inputs: OutputPaths, correlation_id: str) -> PrefilterResult:
         geo = _expect(inputs, GeojsonInputs)
         by_category: Counter[str] = Counter()
+        modern: Counter[str] = Counter()
         output_csv = resolve(self.project_root, geo.raw_csv)
         outside = (
             resolve(self.project_root, geo.output_csv).parent / OUTSIDE_FILE
@@ -58,15 +59,18 @@ class TerritoryPrefilter:
                 max_batches=geo.max_batches,
                 outside_output=outside,
                 exclude_non_beverage=geo.exclude_non_beverage,
+                exclude_modern_trade=geo.exclude_modern_trade,
             ),
             get_logger(correlation_id),
             by_category,
+            modern,
         )
         return PrefilterResult(
             output_csv=str(output_csv),
             counts=counts,
             extra_outputs=[str(outside)] if outside else [],
             removed_by_category=dict(by_category.most_common()),
+            removed_modern=dict(modern.most_common()),
         )
 
 
@@ -77,6 +81,7 @@ class ClientProximityPrefilter:
     def run(self, inputs: OutputPaths, correlation_id: str) -> PrefilterResult:
         cli = _expect(inputs, ClientInputs)
         by_category: Counter[str] = Counter()
+        modern: Counter[str] = Counter()
         output_csv = resolve(self.project_root, cli.raw_csv)
         counts = filter_dataplor_by_client_proximity(
             ClientProximityConfig(
@@ -92,12 +97,15 @@ class ClientProximityPrefilter:
                 batch_size=cli.batch_size,
                 max_batches=cli.max_batches,
                 exclude_non_beverage=cli.exclude_non_beverage,
+                exclude_modern_trade=cli.exclude_modern_trade,
             ),
             get_logger(correlation_id),
             by_category,
+            modern,
         )
         return PrefilterResult(
             output_csv=str(output_csv),
             counts=counts,
             removed_by_category=dict(by_category.most_common()),
+            removed_modern=dict(modern.most_common()),
         )

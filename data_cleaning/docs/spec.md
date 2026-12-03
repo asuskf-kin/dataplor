@@ -60,10 +60,20 @@ close they are to current routes — and deliver it to the warehouse and to the 
   `professional_services`, `automotive_services`, `home_services`, `beauty` and `transportation_services`
   except `KEEP_CATEGORIES` (pharmacy, rest/truck stops, social clubs, confectionery…), plus the listed
   categories of mixed groups (clothing or hardware stores, playgrounds, tour agencies, `vacation_rental`…).
-  A category not listed in a mixed group stays; a point without `business_category` stays. Order per point:
-  coordinates → status → category → territory/radius, each removed point counted once.
+  A category not listed in a mixed group stays; a point without `business_category` stays.
+- A **tradicional** run also drops modern trade (`exclude_modern_trade`, proposed on when the intake says
+  tradicional; `domain/modern_trade.py`): every point with `chain_name` or `chain_id`, and the modern
+  formats (supermarket, hypermarket, shopping_center, department_store, outlet, warehouse/wholesale club,
+  discount_store, wholesaler) even without a chain. An independent pharmacy, gas station or convenience
+  store stays. Order per point: coordinates → status → category → modern trade → territory/radius, each
+  removed point counted once.
 - Bronze QA: rows read = removed (by reason) + kept; the file has the kept rows. The QA page lists the
-  non-beverage points per `business_category`, and a check makes that list add up to its reason.
+  non-beverage and the modern-trade points per `business_category`, and a check makes each list add up to
+  its reason.
+- Bronze also ships `<name>_custom_bcat.xlsx` (`adapters/category_report.py`), the team's custom_bcat layout:
+  KEEP (categories in the bronze file, count, `Included`) beside DISCARD (non-beverage categories removed,
+  count, `Excluded`), plus a sheet "Canal moderno". Category names and counts only; it is the starting point
+  of the Front's custom business category file (guide, "BCAT Tagging").
 
 ### 4.2 Cleaning (modules 1–7) and franchises
 | # | Module | Removes |

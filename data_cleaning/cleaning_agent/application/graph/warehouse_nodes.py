@@ -62,6 +62,41 @@ PROCESS_LABEL = {
 }
 
 
+def _int_map(value: object) -> dict[str, int]:
+    """A ``{name: count}`` read back from the checkpointed state (anything else -> {})."""
+    if not isinstance(value, dict):
+        return {}
+    return {str(k): int(v) for k, v in value.items()}
+
+
+def _bronze_category_report(
+    deps: Dependencies,
+    state: CleaningState,
+    prefilter: dict[str, Any],
+    bronze_file: str,
+    local_dir: Path,
+    name: str,
+) -> list[str]:
+    """The KEEP / DISCARD business_category Excel next to the bronze file (user,
+    2026-12-03). Losing it must not stop bronze: it is a review aid."""
+    if deps.category_report is None:
+        return []
+    title = f"{state.get('country', '').upper()} · {state.get('bottler', '')}"
+    try:
+        return [
+            deps.category_report.write(
+                bronze_file,
+                _int_map(prefilter.get("removed_by_category")),
+                _int_map(prefilter.get("removed_modern")),
+                local_dir / f"{name}_custom_bcat.xlsx",
+                title,
+            )
+        ]
+    except (OSError, ValueError, RuntimeError) as exc:
+        _logger(state).warning("Category Excel not written: %s", exc)
+        return []
+
+
 def _origins(state: CleaningState) -> list[str]:
     """Blob (or local) paths the run's inputs came from, from this run's lineage."""
     origins: list[str] = []
@@ -153,14 +188,12 @@ def make_stage_bronze(deps: Dependencies) -> NodeFn:
         try:
             # Layer files are Parquet (user rule); the pipeline keeps reading its CSV
             mirrored = deps.staging.mirror(source, local_dir / f"{name}.parquet")
-            raw_by_category = prefilter.get("removed_by_category")
-            by_category = {
-                str(k): int(v)
-                for k, v in (
-                    raw_by_category if isinstance(raw_by_category, dict) else {}
-                ).items()
-            }
-            qa = prefilter_qa(counts, deps.staging.count_rows(mirrored), by_category)
+            qa = prefilter_qa(
+                counts,
+                deps.staging.count_rows(mirrored),
+                _int_map(prefilter.get("removed_by_category")),
+                _int_map(prefilter.get("removed_modern")),
+            )
         except (OSError, ValueError, RuntimeError) as exc:
             _logger(state).error("Bronze staging failed: %s", exc)
             return {"status": "failed", "error": f"Bronze ({source}): {exc}"}
@@ -215,6 +248,7 @@ def make_stage_bronze(deps: Dependencies) -> NodeFn:
         sidecars = deps.staging.write_sidecars(
             metadata, local_dir / f"{name}_metadata.json", local_dir / f"{name}_qa.html"
         )
+        reports = _bronze_category_report(deps, state, prefilter, mirrored, local_dir, name)
         lineage = record_stage(
             deps,
             state,
@@ -233,7 +267,7 @@ def make_stage_bronze(deps: Dependencies) -> NodeFn:
             **lineage,
             "pending_upload": {
                 "layer": Layer.BRONZE.value,
-                "files": [mirrored, *sidecars],
+                "files": [mirrored, *sidecars, *reports],
                 "container": deps.dwh_container,
                 "blob_prefix": prefix,
                 # Also next to the raw Dataplor it came from (user rule)

@@ -3,15 +3,18 @@
 from collections import Counter
 from pathlib import Path
 
+import openpyxl
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
 from cleaning_agent.adapters.brand import KinBrand
+from cleaning_agent.adapters.category_report import FileCategoryReport
 from cleaning_agent.adapters.layer_staging import qa_html
 from cleaning_agent.adapters.streaming import client_proximity as cp
 from cleaning_agent.adapters.streaming.territory import get_logger
+from cleaning_agent.application.graph.nodes import form_defaults
 from cleaning_agent.domain.beverage_categories import (
     KEEP_CATEGORIES,
     NON_BEVERAGE_CATEGORIES,
@@ -19,8 +22,11 @@ from cleaning_agent.domain.beverage_categories import (
     is_non_beverage,
     non_beverage_flags,
 )
+from cleaning_agent.domain.models import CleaningMode
+from cleaning_agent.domain.modern_trade import is_modern_trade
 from cleaning_agent.domain.qa import prefilter_qa
 from cleaning_agent.settings import PROJECT_ROOT
+from tests.fakes import make_deps
 
 CLIENT_LAT, CLIENT_LON = -33.4500, -70.6500
 BRAND = KinBrand(PROJECT_ROOT / ".claude/skills/brand-guidelines-kin/assets")
@@ -191,3 +197,135 @@ def test_qa_page_lists_the_removed_categories():
 
     assert "Categorías que no venden bebidas" in page
     assert "<code>bus_stop</code>" in page
+
+
+# --- Canal moderno (corrida tradicional) ------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("category", "chain_name", "chain_id", "expected"),
+    [
+        ("supermarket", None, None, True),
+        ("shopping_center", "", "", True),
+        ("pharmacy", "Farmacias Cruz Verde", None, True),
+        ("gas_station", None, "12345", True),
+        # Independent pharmacy, gas station or corner store stays
+        ("pharmacy", None, None, False),
+        ("gas_station", "  ", None, False),
+        ("grocery_store", None, None, False),
+        (None, None, None, False),
+    ],
+)
+def test_modern_trade_rule(category, chain_name, chain_id, expected):
+    assert is_modern_trade(category, chain_name, chain_id) is expected
+
+
+@pytest.fixture
+def chains_parquet(tmp_path: Path) -> Path:
+    near_lat = str(CLIENT_LAT + 0.001)
+    path = tmp_path / "part-chains.parquet"
+    pq.write_table(
+        pa.table(
+            {
+                "dataplor_id": ["corner", "super", "chain_pharmacy", "church"],
+                "latitude": [near_lat] * 4,
+                "longitude": [str(CLIENT_LON)] * 4,
+                "dataplor_status": ["active"] * 4,
+                "open_closed_status": ["open"] * 4,
+                "main_category": [
+                    "convenience_and_grocery_stores",
+                    "retail",
+                    "healthcare",
+                    "civil_society",
+                ],
+                "business_category": [
+                    "grocery_store",
+                    "supermarket",
+                    "pharmacy",
+                    "church",
+                ],
+                "chain_name": [None, None, "Farmacias Ahumada", "Iglesia X"],
+                # Numeric chain ids in some exports
+                "chain_id": pa.array([None, None, 7, 9], pa.int64()),
+            }
+        ),
+        path,
+    )
+    return path
+
+
+def test_modern_trade_step_runs_after_the_category_step(
+    tmp_path, chains_parquet, clients_csv
+):
+    modern: Counter[str] = Counter()
+    config = _config(tmp_path, chains_parquet, clients_csv, exclude_modern_trade=True)
+
+    counts = cp.filter_dataplor_by_client_proximity(
+        config, get_logger("test-cid"), None, modern
+    )
+
+    kept = pd.read_csv(config.output_csv, dtype=str)
+    assert kept["dataplor_id"].tolist() == ["corner"]
+    # The church is a chain too, but leaves as non-beverage: counted once
+    assert counts["non_beverage_category"] == 1
+    assert counts["modern_trade"] == 2
+    assert modern == {"supermarket": 1, "pharmacy": 1}
+    qa = prefilter_qa(counts, rows_written=1, removed_modern=dict(modern))
+    assert qa["qa_ok"]
+    assert qa["eliminadas_canal_moderno"] == {"pharmacy": 1, "supermarket": 1}
+
+
+def test_modern_trade_step_is_off_unless_asked(tmp_path, chains_parquet, clients_csv):
+    config = _config(tmp_path, chains_parquet, clients_csv)
+
+    counts = cp.filter_dataplor_by_client_proximity(config, get_logger("test-cid"))
+
+    assert "modern_trade" not in counts
+    assert counts["near_client"] == 3
+
+
+@pytest.mark.parametrize(
+    ("channel", "expected"), [("tradicional", True), ("moderno", False)]
+)
+def test_form_proposes_the_modern_trade_step_for_traditional_runs(channel, expected):
+    deps, *_ = make_deps()
+    state = {
+        "country": "cl",
+        "bottler": "embonor",
+        "channel": channel,
+        "premise": "ambos",
+    }
+
+    defaults = form_defaults(deps, state, CleaningMode.CLIENTES_BOTTLER)
+
+    assert defaults["exclude_modern_trade"] is expected
+
+
+# --- Excel KEEP / DISCARD de bronze -----------------------------------------
+
+
+def test_category_excel_has_keep_and_discard_side_by_side(tmp_path):
+    bronze = tmp_path / "bronze.parquet"
+    pq.write_table(
+        pa.table({"business_category": ["restaurant", "restaurant", "bar", None]}),
+        bronze,
+    )
+
+    path = FileCategoryReport(BRAND).write(
+        str(bronze),
+        {"church": 5, "bus_stop": 9},
+        {"supermarket": 2},
+        tmp_path / "out" / "x_custom_bcat.xlsx",
+        "CL · embonor",
+    )
+
+    wb = openpyxl.load_workbook(path)
+    ws = wb["custom_bcat"]
+    rows = list(ws.iter_rows(values_only=True))
+    header = next(i for i, r in enumerate(rows) if r[1] == "business_category")
+    assert rows[header - 1][1] == "KEEP" and rows[header - 1][5] == "DISCARD"
+    assert rows[header + 1][1:4] == ("restaurant", 2, "Included")
+    assert rows[header + 1][5:8] == ("bus_stop", 9, "Excluded")
+    assert ("(sin categoría)", 1, "Included") in [r[1:4] for r in rows]
+    modern = [r[1:4] for r in wb["Canal moderno"].iter_rows(values_only=True)]
+    assert ("supermarket", 2, "Excluded") in modern

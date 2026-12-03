@@ -30,6 +30,7 @@ from cleaning_agent.application.cleaning_catalog import (
 from cleaning_agent.application.graph.state import CleaningState
 from cleaning_agent.application.ports import (
     AuditPort,
+    CategoryReportPort,
     ClientValidationPort,
     DatamatchQAPort,
     DatamatchStepPort,
@@ -116,6 +117,8 @@ class Dependencies:
     client_validation: ClientValidationPort | None = None
     # QA de la prospección tras el Datamatch; None = el paso no corre
     prospection_qa: ProspectionQaPort | None = None
+    # Excel KEEP / DISCARD de business_category junto al bronze; None = no se genera
+    category_report: CategoryReportPort | None = None
     # Default container ONLY for the raw Dataplor (not for GeoJSON, clients or uploads)
     raw_container: str = "dataplorraw"
     # Default container of the Front step's result (user rule)
@@ -467,6 +470,8 @@ def form_defaults(
         )
     else:
         defaults["parquet"] = raw
+        # A traditional-trade run drops chains and modern formats before bronze
+        defaults["exclude_modern_trade"] = state.get("channel") == "tradicional"
     return defaults
 
 

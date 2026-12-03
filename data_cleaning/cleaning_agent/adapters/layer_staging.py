@@ -101,8 +101,8 @@ def _rows(pairs: list[tuple[str, Any]]) -> str:
 CATEGORY_ROWS = 60
 
 
-def _category_rows(by_category: dict[str, int]) -> str:
-    """Card with the non-beverage points per business_category (bronze only)."""
+def _category_rows(by_category: dict[str, int], title: str) -> str:
+    """Card with the removed points per business_category (bronze only)."""
     if not by_category:
         return ""
     ranked = sorted(by_category.items(), key=lambda kv: (-kv[1], kv[0]))
@@ -118,7 +118,7 @@ def _category_rows(by_category: dict[str, int]) -> str:
         )
     total = sum(by_category.values())
     return (
-        "<section class='card'><h2>Categorías que no venden bebidas</h2>"
+        f"<section class='card'><h2>{_e(title)}</h2>"
         f"<p>{total:,} puntos en {len(ranked):,} categorías (business_category).</p>"
         f"<table>{rows}</table></section>"
     )
@@ -140,7 +140,12 @@ def qa_html(meta: dict[str, Any], brand: KinBrand) -> str:
         )
         or "<tr><td colspan='2'>Ninguno</td></tr>"
     )
-    categories = _category_rows(qa.get("eliminadas_por_categoria", {}))
+    categories = _category_rows(
+        qa.get("eliminadas_por_categoria", {}), "Categorías que no venden bebidas"
+    ) + _category_rows(
+        qa.get("eliminadas_canal_moderno", {}),
+        "Canal moderno (cadena o formato moderno)",
+    )
     origins = "".join(
         f"<li><code>{_e(o)}</code></li>"
         for o in [meta.get("origen", ""), *meta.get("insumos", [])]

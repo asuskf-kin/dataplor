@@ -209,6 +209,19 @@ class LayerStagingPort(Protocol):
     ) -> list[str]: ...
 
 
+class CategoryReportPort(Protocol):
+    """Bronze Excel of business categories: KEEP (in bronze) and DISCARD (removed)."""
+
+    def write(
+        self,
+        bronze_file: str,
+        discarded: dict[str, int],
+        modern: dict[str, int],
+        target: Path,
+        title: str,
+    ) -> str: ...
+
+
 class DatamatchStepPort(Protocol):
     """One step of the Datamatch loop: drop the matched clients, report, stage files."""
 
