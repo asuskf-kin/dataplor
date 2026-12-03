@@ -44,9 +44,13 @@ from cleaning_agent.domain.models import (
     blob_location,
 )
 from cleaning_agent.domain.sales_priority import (
+    DATAMATCH_FORMATS_HELP,
+    DATAPLOR_FORMATS_HELP,
     INPUTS,
     MERGE_SCRIPT,
     PIPELINE_SCRIPTS,
+    PREPARED_INPUTS,
+    SALES_FORMATS_HELP,
     missing_columns,
     output_name,
     required_columns,
@@ -57,7 +61,8 @@ from cleaning_agent.domain.warehouse import Layer, layer_prefix
 SALES_PRIORITY_ERRORS = (RuntimeError, OSError, ValueError, KeyError)
 QUESTION = (
     "¿Corro sales priority? Estima grado y cajas físicas por mes de cada prospecto "
-    "con las ventas de los clientes. Necesito el path de cada archivo; sin alguno no corre."
+    "con las ventas de los clientes. Pásame cada archivo como link (<contenedor>/<blob> "
+    "o ruta del DWH) o archivo local; sin alguno no corre."
 )
 
 
@@ -132,11 +137,32 @@ def make_ask_sales_priority(deps: Dependencies) -> NodeFn:
                 "notes": [
                     (
                         f"Corre {', '.join(PIPELINE_SCRIPTS)} y {MERGE_SCRIPT} del "
-                        "repo; 7_build_map.py no (su mapa usa teselas de un CDN)."
+                        "repo; 7_build_map.py no (su mapa usa teselas de un CDN). El "
+                        "paso 1 corre antes una vez: escribe GRADE_TARGET_DIST en "
+                        "config.py con la distribución de grados del entrenamiento."
                     ),
                     (
                         "Los archivos intermedios (ventas de clientes) quedan solo en "
                         "la carpeta local de la corrida."
+                    ),
+                    (
+                        f"Formatos de {SALES_FORMATS_HELP}. Si no vienen procesadas, el "
+                        "agente saca el promedio de cajas por mes por cliente y por año "
+                        "(mes x 12) y renombra las columnas."
+                    ),
+                    (
+                        f"Formatos de {DATAMATCH_FORMATS_HELP}; {DATAPLOR_FORMATS_HELP}. "
+                        "Con el Datamatch del Front, match = total_score > "
+                        f"{deps.datamatch_step_threshold} (datamatch_threshold para "
+                        "otro); el resto del Dataplor es no_match. A la priorización "
+                        "se le renombran name / latitude / longitude y se le suman "
+                        "dataplor_address y match_no_match si no los trae."
+                    ),
+                    (
+                        "AltScore: el repo lo lee con pos_id = dataplor_id. Si viene "
+                        "por cliente (sin lat/lng), cada punto de Dataplor toma los "
+                        "datos del cliente más cercano (coordenadas de la base de "
+                        "clientes). Acepta carpetas Parquet de Spark."
                     ),
                 ],
                 "answer_format": {"run": True, "sales_file": "<path>", "...": "..."},
@@ -169,6 +195,8 @@ def make_ask_sales_priority(deps: Dependencies) -> NodeFn:
             }
         errors: list[str] = []
         for key, path in parsed.files().items():
+            if port.exists(path):  # a local file or Spark Parquet folder
+                continue
             errors += check_remote(deps, key, with_dwh_container(deps, path))
         if errors:
             return {**_retry(state, errors), "sales_priority": decision}
@@ -181,8 +209,12 @@ def after_ask_sales_priority(state: CleaningState) -> str:
     return "run" if (state.get("sales_priority") or {}).get("run") else "skip"
 
 
-def _fetch(deps: Dependencies, path: str) -> tuple[str, ArtifactRef]:
+def _fetch(
+    deps: Dependencies, port: SalesPriorityPort, path: str
+) -> tuple[str, ArtifactRef]:
     """Local copy of an input: a local file as it is, a blob downloaded to the mirror."""
+    if port.exists(path):
+        return path, deps.lineage.describe(path)
     full = with_dwh_container(deps, path)
     location = None if deps.datasets.exists(full) else blob_location(full)
     if location is None:
@@ -204,7 +236,7 @@ def make_run_sales_priority(deps: Dependencies) -> NodeFn:
         sources: list[ArtifactRef] = []
         try:
             for key, path in decision.files().items():
-                copy, ref = _fetch(deps, path)
+                copy, ref = _fetch(deps, port, path)
                 local[key] = copy
                 sources.append(ref)
         except (RuntimeError, OSError) as exc:
@@ -213,6 +245,8 @@ def make_run_sales_priority(deps: Dependencies) -> NodeFn:
         column = str(decision.client_channel_column)
         errors = []
         for key, copy in local.items():
+            if key in PREPARED_INPUTS:
+                continue  # several formats each; checked when prepared, below
             try:
                 present = port.columns(copy)
             except (OSError, ValueError, RuntimeError) as exc:
@@ -226,9 +260,55 @@ def make_run_sales_priority(deps: Dependencies) -> NodeFn:
                 )
         if errors:
             return _retry(state, errors)
+        work_dir = deps.runs_dir / state["run_id"] / "sales_priority"
+        try:
+            # Processed sales are kept; resumed or raw ones are averaged per client
+            sales = port.prepare_sales(
+                local["sales_file"], work_dir / "inputs" / "sales_prepared.csv"
+            )
+        except ValueError as exc:
+            return _retry(state, [f"sales_file: {exc}"])
+        except (RuntimeError, OSError) as exc:
+            _logger(state).error("Sales preparation failed: %s", exc)
+            return {"status": "failed", "error": f"Sales priority (ventas): {exc}"}
+        threshold = decision.datamatch_threshold or deps.datamatch_step_threshold
+        try:
+            prepared = port.prepare_inputs(local, work_dir / "inputs", threshold)
+        except ValueError as exc:
+            return _retry(state, [str(exc)])
+        except (RuntimeError, OSError) as exc:
+            _logger(state).error("Sales priority input preparation failed: %s", exc)
+            return {"status": "failed", "error": f"Sales priority (insumos): {exc}"}
+        local = {
+            **local,
+            "sales_file": sales.path,
+            "datamatch_file": prepared.datamatch_file,
+            "dataplor_file": prepared.dataplor_file,
+            "priority_file": prepared.priority_file or local["priority_file"],
+            "altscore_file": prepared.altscore_file,
+        }
+        inputs_info = {
+            "formato_datamatch": prepared.datamatch_format,
+            "umbral_datamatch": prepared.threshold,
+            "formato_dataplor": prepared.dataplor_format,
+            "dataplor_match": prepared.matches,
+            "dataplor_no_match": prepared.no_matches,
+            "priorizacion_filas": prepared.priority_rows,
+            # Step 8 keeps only no_match prospects: these leave the deliverable
+            "priorizacion_con_match": prepared.priority_matched,
+            "priorizacion_renombradas": prepared.priority_renamed,
+            "priorizacion_completadas": prepared.priority_filled,
+            # puntos = per Dataplor point; clientes = nearest client to each point
+            "formato_altscore": prepared.altscore_format,
+            "altscore_puntos": prepared.altscore_points,
+            "altscore_distancia_m": prepared.altscore_distance_m,
+            # The repo predicts only no_match prospects that have AltScore
+            "prospectos_no_match": prepared.prospects_no_match,
+            "prospectos_con_altscore": prepared.prospects_with_altscore,
+        }
         run = SalesPriorityRun(
             inputs=local,
-            work_dir=str(deps.runs_dir / state["run_id"] / "sales_priority"),
+            work_dir=str(work_dir),
             client_channel_column=column,
             channel_map={
                 str(k): str(v)
@@ -249,12 +329,22 @@ def make_run_sales_priority(deps: Dependencies) -> NodeFn:
             started,
             sources,
             [deps.lineage.describe(result.deliverable)],
-            {"repo": port.repo_dir(), "client_channel_column": column},
+            {
+                "repo": port.repo_dir(),
+                "client_channel_column": column,
+                "formato_ventas": sales.source_format,
+                "clientes_con_ventas": sales.clients,
+                "clientes_con_ventas_negativas": sales.dropped_negative,
+                **inputs_info,
+            },
         )
         return {
             "sales_priority_result": {
                 **result.model_dump(),
                 "priority_file": local["priority_file"],
+                "sales_format": sales.source_format,
+                "sales_dropped": sales.dropped_negative,
+                "inputs": inputs_info,
             },
             **_ok(),
             **lineage,
@@ -270,7 +360,11 @@ def make_stage_sales_priority(deps: Dependencies) -> NodeFn:
         port = _port(deps)
         info = dict(state.get("sales_priority_result") or {})
         result = SalesPriorityResult.model_validate(
-            {k: v for k, v in info.items() if k != "priority_file"}
+            {
+                k: v
+                for k, v in info.items()
+                if k not in {"priority_file", "sales_format", "sales_dropped", "inputs"}
+            }
         )
         today = datetime.now().strftime("%Y%m%d")  # same gold folder as the package
         prefix = gold_folder(deps, state, today)
@@ -300,11 +394,28 @@ def make_stage_sales_priority(deps: Dependencies) -> NodeFn:
             }
         decision = SalesPriorityDecision.model_validate(state["sales_priority"])
         inputs = [with_dwh_container(deps, p) for p in decision.files().values()]
+        raw_inputs = info.get("inputs")
+        inputs_info: dict[str, Any] = (
+            dict(raw_inputs) if isinstance(raw_inputs, dict) else {}
+        )
         alerts = (
             [f"{100 - qa['pct_con_prediccion']:.2f}% de los prospectos sin predicción"]
             if qa["pct_con_prediccion"] < 100
             else []
         )
+        without = int(inputs_info.get("prospectos_no_match", 0)) - int(
+            inputs_info.get("prospectos_con_altscore", 0)
+        )
+        if without > 0:
+            alerts.append(
+                f"{without:,} prospectos no_match sin AltScore (sin coordenadas): "
+                "sin predicción"
+            )
+        if inputs_info.get("priorizacion_con_match"):
+            alerts.append(
+                f"{inputs_info['priorizacion_con_match']:,} prospectos de la "
+                "priorización son match en el Datamatch y no llevan predicción"
+            )
         sidecars: list[str] = []
         for path in staged.files:
             stem = Path(path).stem
@@ -328,6 +439,14 @@ def make_stage_sales_priority(deps: Dependencies) -> NodeFn:
                 "premise": state.get("premise"),
                 "proceso": "Sales priority (grado + cajas físicas por mes estimadas)",
                 "columna_canal_clientes": decision.client_channel_column,
+                # procesado | resumido | crudo: how the sales came (per year = month x 12)
+                "formato_ventas": info.get("sales_format"),
+                # Clients left out of training: negative net sales (returns)
+                "clientes_con_ventas_negativas": info.get("sales_dropped", 0),
+                # Grade mix of this country's training set (step 1 -> config.py)
+                "grade_target_dist": info.get("grade_target_dist"),
+                # How the datamatch, Dataplor and priorización were brought to the repo
+                "insumos_preparados": inputs_info,
                 "run_id": state["run_id"],
                 "code_version": deps.lineage.code_version(),
                 "qa": qa,

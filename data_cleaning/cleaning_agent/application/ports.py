@@ -28,6 +28,8 @@ from cleaning_agent.domain.models import (
     ProspectsResult,
     QAExploreResult,
     QARunResult,
+    SalesInputsPrepared,
+    SalesPrepared,
     SalesPriorityResult,
     SalesPriorityRun,
     SalesPriorityStaged,
@@ -178,6 +180,28 @@ class SalesPriorityPort(Protocol):
 
     def columns(self, path: str) -> list[str]:
         """Header of an input as the repo reads it (comma CSV or Parquet schema)."""
+        ...
+
+    def prepare_sales(self, source: str, target: Path) -> SalesPrepared:
+        """Sales in any accepted format -> one row per client with its averages.
+        Raises ValueError when the file is in none of the formats."""
+        ...
+
+    def exists(self, path: str) -> bool:
+        """A local input: a file, or a Parquet folder written by Spark."""
+        ...
+
+    def prepare_inputs(
+        self,
+        files: Mapping[str, str],
+        target_dir: Path,
+        threshold: float,
+    ) -> SalesInputsPrepared:
+        """Datamatch (Front or final), Dataplor (silver or repo), AltScore (per point,
+        or per client: each point takes the nearest one) and priorización -> the
+        repo's layout, AltScore with pos_id = dataplor_id.
+        ``files`` are local copies by input key. Raises ValueError, starting with the
+        input key, when a file is in none of the formats."""
         ...
 
     def run(self, run: SalesPriorityRun) -> SalesPriorityResult: ...

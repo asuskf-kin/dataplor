@@ -163,7 +163,9 @@ priorizacion:
 # cambian por las de la corrida; el repo no se edita), con el entorno de este proyecto. No corre
 # si falta el repo o cualquier archivo. Salidas: carpeta sales_priority/ del paquete gold.
 sales_priority:
-  repo_dir: "../../enterprise-ko-prospect_scoring-growth_potential_scoring-dev_amadeo"
+  repo_dir: "../../enterprise-ko-prospect_scoring-growth_potential_scoring"
+  # Where to clone it from when repo_dir does not exist (needs GitHub access)
+  repo_url: "https://github.com/jcp-95/enterprise-ko-prospect_scoring-growth_potential_scoring.git"
   code_dir: "code_base"
   folder: "sales_priority"
   timeout_s: 3600

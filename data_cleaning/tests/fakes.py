@@ -29,6 +29,8 @@ from cleaning_agent.domain.models import (
     ProspectsResult,
     QAExploreResult,
     QARunResult,
+    SalesInputsPrepared,
+    SalesPrepared,
     SalesPriorityResult,
     SalesPriorityRun,
     SalesPriorityStaged,
@@ -675,7 +677,11 @@ class FakeProspectionQa:
         if self.error:
             raise self.error
         self.prepared_with.append(
-            {"clients_file": clients_file, "match_files": match_files, "client_cols": dict(client_cols)}
+            {
+                "clients_file": clients_file,
+                "match_files": match_files,
+                "client_cols": dict(client_cols),
+            }
         )
         return ProspectionQaPrepared(
             out_dir=str(out_dir),
@@ -702,7 +708,10 @@ class FakeProspectionQa:
         return ProspectionQaResult(
             report=str(out / f"prospection_qa_report_{client}.html"),
             local_files=[str(out / "no_match_enriched.xlsx")],
-            summary={"falsos_negativos": prepared.mistakes, "veredicto": "insufficient"},
+            summary={
+                "falsos_negativos": prepared.mistakes,
+                "veredicto": "insufficient",
+            },
         )
 
 
@@ -714,6 +723,12 @@ class FakeSalesPriority:
     missing: list[str] = field(default_factory=list)
     absent: set[str] = field(default_factory=set)
     leak: bool = False
+    # None = sales in no accepted format (prepare_sales raises ValueError)
+    sales_format: str | None = "crudo"
+    # Set = a datamatch / Dataplor / priorización in no accepted format
+    inputs_error: str | None = None
+    priority_matched: int = 0
+    prospects_with_altscore: int = 6
     runs: list[SalesPriorityRun] = field(default_factory=list)
 
     def repo_dir(self) -> str:
@@ -728,6 +743,50 @@ class FakeSalesPriority:
         present = {c for spec in INPUTS for c in spec.columns}
         present |= {"pos_channel", "lat", "lng"}
         return sorted(present - self.absent)
+
+    def prepare_sales(self, source: str, target: Path) -> SalesPrepared:
+        if self.sales_format is None:
+            raise ValueError("formato de ventas no reconocido")
+        return SalesPrepared(
+            path=str(target), source_format=self.sales_format, clients=3
+        )
+
+    def exists(self, path: str) -> bool:
+        return False  # inputs go through the fake datasets / storage
+
+    def prepare_inputs(
+        self,
+        files: Mapping[str, str],
+        target_dir: Path,
+        threshold: float,
+    ) -> SalesInputsPrepared:
+        if self.inputs_error is not None:
+            raise ValueError(self.inputs_error)
+        return SalesInputsPrepared(
+            datamatch_file=str(target_dir / "datamatch_prepared.csv"),
+            dataplor_file=str(target_dir / "dataplor_prepared.csv"),
+            priority_file=str(target_dir / "priority_prepared.csv"),
+            datamatch_format="front",
+            dataplor_format="silver",
+            threshold=threshold,
+            matches=2,
+            no_matches=8,
+            priority_rows=10,
+            priority_matched=self.priority_matched,
+            priority_renamed=["latitude", "longitude", "name"],
+            priority_filled=["dataplor_address", "match_no_match"],
+            altscore_file=str(target_dir / "altscore_prepared.parquet"),
+            altscore_format="clientes",
+            altscore_points=9,
+            prospects_with_altscore=self.prospects_with_altscore,
+            prospects_no_match=6,
+            altscore_distance_m={
+                "p50": 40.0,
+                "p90": 300.0,
+                "p99": 900.0,
+                "max": 2000.0,
+            },
+        )
 
     def run(self, run: SalesPriorityRun) -> SalesPriorityResult:
         self.runs.append(run)

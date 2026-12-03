@@ -83,6 +83,24 @@ def checkpoints_path() -> Path:
     return path
 
 
+def sales_priority_port(repo_dir: Path | None = None) -> SalesPrioritySubprocess:
+    """The scoring repo (growth potential): repo_dir, or where config.yaml points."""
+    return SalesPrioritySubprocess(
+        repo_dir or (PROJECT_ROOT / str(SALES_PRIORITY_SETTINGS["repo_dir"])).resolve(),
+        PROJECT_ROOT,
+        timeout_s=float(SALES_PRIORITY_SETTINGS["timeout_s"]),
+        code_dir=str(SALES_PRIORITY_SETTINGS["code_dir"]),
+    )
+
+
+def sales_priority_repo_url() -> str:
+    return str(SALES_PRIORITY_SETTINGS.get("repo_url") or "")
+
+
+def datamatch_step_threshold() -> float:
+    return float(DATAMATCH_SETTINGS.get("step_cleanup_threshold", 0.5))
+
+
 def default_dependencies() -> Dependencies:
     # One brand instance: every deliverable (QA pages, drop report, executive report)
     # embeds the same fonts, tokens and logo files
@@ -115,12 +133,7 @@ def default_dependencies() -> Dependencies:
             PROJECT_ROOT / str(AGENT_SETTINGS["runs_dir"]),
             timeout_s=float(PRIORIZACION_SETTINGS["timeout_s"]),
         ),
-        sales_priority=SalesPrioritySubprocess(
-            (PROJECT_ROOT / str(SALES_PRIORITY_SETTINGS["repo_dir"])).resolve(),
-            PROJECT_ROOT,
-            timeout_s=float(SALES_PRIORITY_SETTINGS["timeout_s"]),
-            code_dir=str(SALES_PRIORITY_SETTINGS["code_dir"]),
-        ),
+        sales_priority=sales_priority_port(),
         sales_priority_folder=str(SALES_PRIORITY_SETTINGS["folder"]),
         sales_priority_channels={
             str(bottler): dict(channel)
@@ -173,9 +186,7 @@ def default_dependencies() -> Dependencies:
                 "dataplor_on_premise_priority_{bottler}_{pais_nombre}/{fecha}",
             )
         ),
-        datamatch_step_threshold=float(
-            DATAMATCH_SETTINGS.get("step_cleanup_threshold", 0.5)
-        ),
+        datamatch_step_threshold=datamatch_step_threshold(),
         patterns=FilePatterns(
             PROJECT_ROOT, PROJECT_ROOT / "cleaning_agent" / "domain" / "patterns"
         ),

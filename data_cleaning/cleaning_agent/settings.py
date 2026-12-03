@@ -60,7 +60,8 @@ PRIORIZACION_SETTINGS = {
 }
 # Sales priority (growth potential scoring repo, run as it is; user 2026-12-03)
 SALES_PRIORITY_SETTINGS: dict[str, Any] = {
-    "repo_dir": "../../enterprise-ko-prospect_scoring-growth_potential_scoring-dev_amadeo",
+    "repo_dir": "../../enterprise-ko-prospect_scoring-growth_potential_scoring",
+    "repo_url": "https://github.com/jcp-95/enterprise-ko-prospect_scoring-growth_potential_scoring.git",
     "code_dir": "code_base",
     "folder": "sales_priority",
     "timeout_s": 3600,

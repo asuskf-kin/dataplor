@@ -44,10 +44,55 @@
 - Salidas en `gold/ko/<pais>/<bottler>/prospecting-data/<fecha>/sales_priority/` (respuesta del usuario): CSV
   entregable (reglas CSV del agente) + reportes del modelo, con sidecars. Los intermedios (traen ventas de
   clientes) quedan en `data/runs/<hilo>/sales_priority/`.
+- Ventas (usuario, 2026-12-03): "First ask the user the data, like the sales, they should send you a link or a
+  file. If the sales are processed good, otherwise create a script to have the average of unit cases per month and
+  per year and rename everything properly". Se aceptan procesadas, resumidas (`unit_cases_month`) o crudas por mes;
+  por año = por mes × 12, no total / años calendario (el resumido de Andina daba ×8 porque 24 meses tocan 3 años).
+  "just remove the negative of sales at the end": al final se quitan los clientes con promedio negativo
+  (devoluciones mayores a compras; Andina: 152 de 68,288); los en cero se quedan. `log1p` de un valor < -1 es NaN
+  y detiene el regresor del repo. Se reporta cuántos quedaron fuera.
+- "make that step to prepare the other inputs as well": el Datamatch del Front (`id.c`, `id.o`, `total_score`)
+  pasa a `dataplor_id`, `pos_id`, `match_no_match` con la misma regla del ciclo (score > umbral de limpieza, 0.5);
+  el universo es el Dataplor silver (lo demás es no_match). El silver se renombra a `dataplor_*` y la priorización
+  recibe `dataplor_*`, `dataplor_address` y `match_no_match`. Andina AR con 0.5: 19,878 match, 36,109 no_match;
+  8,787 de los 40,595 prospectos de la priorización salen como match (el paso 8 los deja fuera): queda como alerta.
+- AltScore (user, 2026-12-03): "we should have pos_id in each altscore data, but that id should be the
+  dataplor_id" y "it should look to the closest point and use that data". El enriched de Andina AR (carpeta
+  Spark de ko-db) viene por `pos_id` de cliente y sin coordenadas: se ubica con las coordenadas de la base de
+  clientes y cada punto de Dataplor toma la fila del cliente más cercano (KD-tree, distancia de gran círculo),
+  con `pos_id` = `dataplor_id`. Primero se probó por hexágono H3 res 9 (los valores son iguales dentro de la
+  celda), pero solo cubría 9,933 de 31,808 prospectos no_match; el más cercano los cubre a todos y la distancia
+  queda en la metadata para revisar.
 - `7_build_map.py` no corre: su mapa usa teselas de CARTO por CDN y los mapas no llaman APIs.
 - Pendiente de la persona: mapa de canales de Andina (`pos_channel`: TRADICIONAL, COMER & BEBER…) a
   on_premise / traditional_trade / modern_trade; sin él el repo usa su `POS_CHANNEL_MAP` (Venezuela) y los
-  canales que no conoce quedan "other". `GRADE_TARGET_DIST` también sigue siendo el del repo.
+  canales que no conoce quedan "other".
+- Repo (user, 2026-12-03: "I copied the repo to this one ... let's use that one for now"): `sales_priority.repo_dir`
+  apunta a `enterprise-ko-prospect_scoring-growth_potential_scoring` (copia con git de `enterprise-ko-prospect_scoring-growth_potential_scoring-dev_amadeo`). Ahí `input_data/` y `output_data/` quedan en
+  `.gitignore` salvo sus `.gitkeep` (ventas y ubicaciones de clientes nunca van al repo).
+- Prospección con `main.py` (user, 2026-12-03: "when a user tells you to run prospection, you must ask them the
+  country, then run the config.py to create the folders and ask the user to paste the files in the proper folders"):
+  skill `/correr-prospeccion`. Pregunta el país (`PAIS` de `config.py`), corre `config.py` (crea las carpetas), pide
+  pegar los archivos, los prepara con `scoring-inputs`, cambia las rutas de `config.py` y corre `main.py` (1 → 7).
+  Esta vez el agente sí edita `config.py` (país, archivos, canal), porque así lo pidió el usuario. Se prepara porque
+  tal como llegan `main.py` falla o casi no puntúa (AltScore por cliente con lat/lng, datamatch final con solo los
+  match); lo pegado no se toca, se escribe `*_prepared.*` al lado. Con `main.py` el paso 1 no se corre dos veces: cada
+  script es su propio proceso, así que 4 y 5 ya leen el `GRADE_TARGET_DIST` que escribe 1. La priorización es
+  opcional en la preparación (solo la usa `8_merge_priority.py`, que `main.py` no corre).
+- Repo de scoring antes de la prospección (user, 2026-12-03: "check that a user has the
+  enterprise-ko-prospect_scoring-growth_potential_scoring repo before running prospection"): `/correr-prospeccion`
+  lo revisa primero y, si falta, lo clona de `sales_priority.repo_url`; sin acceso se detiene. `scoring-inputs`
+  también se detiene si faltan `config.py`, los scripts o `main.py`.
+- Canal Andina AR (user, 2026-12-03, "Apply and rerun"): `CLIENT_CHANNEL_COL = "pos_channel"` y en
+  `POS_CHANNEL_MAP` TRADICIONAL → traditional_trade, COMER & BEBER → on_premise, AUTOSERVICIOS / SUPERMERCADOS /
+  HIPERMERCADOS / PETROLERAS → modern_trade, EMERGENTES / MAYORISTA → other. El canal no es feature del GBR: solo
+  elige la mediana de la tabla de uplift (canal × grado); los prospectos toman su canal de `business_category`.
+- `GRADE_TARGET_DIST` (user, 2026-12-03: "script 1 should modify that with the correct percentages it got (from 0
+  to 1) then run script 1 again and then run the others"): el paso 1 del repo reescribe esa línea de su
+  `config.py` con la distribución de grados del entrenamiento; el runner corre el paso 1, vuelve a leer
+  `config.py`, corre 1 de nuevo y luego 2–6 y 8. Antes se usaba la de Honduras (Silver 38.7%, Gold 30.5%, Bronze
+  23.4%, Iron 7.4%). Es el único cambio a archivos del repo y lo hace el repo, no el agente. El `config.py` queda
+  con la distribución del último país corrido.
 
 ## 2026-11-30: "Solo marcar" franquicias no las borra del CSV entregable
 

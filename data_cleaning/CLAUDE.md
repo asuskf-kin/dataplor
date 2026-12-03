@@ -15,12 +15,15 @@ Docs: `docs/runbook.md` (operator), `docs/spec.md` (rules), `docs/dwh-paths.md` 
 
 - With a human deciding: skill `/limpiar-dataplor`. First questions, in order: país ISO 2, bottler,
   tradicional/moderno, off/on premise/ambos, Dataplor raw path; then "¿Va a limpiar el Dataplor?".
-- CLI: `uv run python -m cleaning_agent start|resume|status|redo|interactive|graph|maps|sidecars|clean-clients` (JSON on stdout, logs on stderr).
+- Prospección de potencial de ventas sola (repo de scoring, su `main.py`): skill `/correr-prospeccion`.
+- CLI: `uv run python -m cleaning_agent start|resume|status|redo|interactive|graph|maps|sidecars|clean-clients|scoring-inputs` (JSON on stdout, logs on stderr).
   `maps --thread <id> --gold-dir <package folder>` rebuilds only the two maps of a finished run (CSV/Excel/deck untouched).
   `sidecars --thread <id> --gold-dir <package folder> [--clientes-crudos <dwh path>]` rewrites only the gold
   `_metadata.json`/`_qa.html` (QA, `vtm`, `etapa_linaje`); for packages built before 2026-11-23, whose sidecars
   were overwritten with lineage only. Data files keep their bytes; replacing sidecars in Azure needs the user's OK.
   `clean-clients --src <csv> --country ar --bottler andina [--canal todos]` validates the client base (step 1 bottler, docs/spec.md §4.3).
+  `scoring-inputs --pais <pais> --ventas … --clientes … --datamatch … --dataplor … --altscore …` writes `*_prepared.*`
+  beside the files pasted in the scoring repo's `input_data/` and prints the `config.py` lines for its `main.py`.
 
 ## Verify (definition of done)
 

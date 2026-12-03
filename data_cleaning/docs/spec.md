@@ -201,25 +201,62 @@ User, 2026-11-23 ("agrega este qa después de pasar los pasos"), adapted from th
 ### 4.5b Sales priority (external repo, optional, last; user 2026-12-03)
 - Asked after everything else (gold package uploaded, or the run ended after priorización). The person chooses
   whether to run it. First the agent checks that the repo is there (`sales_priority.repo_dir`, today the folder
-  `enterprise-ko-prospect_scoring-growth_potential_scoring-dev_amadeo` sent by its author; no git access yet):
+  `enterprise-ko-prospect_scoring-growth_potential_scoring`, a git copy of `enterprise-ko-prospect_scoring-growth_potential_scoring-dev_amadeo` sent by its author):
   `code_base/config.py`, scripts 1–6 and `8_merge_priority.py`. Missing repo → it cannot run.
 - Then it asks the path of **every** file (local or `<container>/<blob>`); any missing file, or a file without a
   column the repo reads, is asked again — it never runs with a file missing:
 
   | Input | Format | Columns the repo reads |
   |---|---|---|
-  | `sales_file` | CSV (comma) | `pos_id`, `avg_per_year`, `avg_per_month` (annual / monthly physical cases per client) |
+  | `sales_file` | CSV or Parquet | any of 3 formats (below); the repo gets `pos_id`, `avg_per_year`, `avg_per_month` |
   | `clients_file` | CSV | `pos_id` + the channel column (`client_channel_column`; `sales_priority.channels.<bottler>.column`) |
-  | `datamatch_file` | CSV | `dataplor_id`, `pos_id`, `match_no_match` |
-  | `dataplor_file` | CSV | `dataplor_id`, `pos_id`, name, address, lat/long, `business_category`, `match_no_match`, `historical_popularity_scores`, `historical_sentiment_scores`, `number_of_reviews`, the 7 `*_hours` |
-  | `altscore_file` | Parquet | `pos_id` (= `dataplor_id`), `lat`/`latitude`, `lng`/`longitude` |
+  | `datamatch_file` | CSV | Front (`id.c`, `id.o`, `total_score`) or final (`dataplor_id`, `pos_id`, `match_no_match`); prepared (below) |
+  | `dataplor_file` | CSV | silver cleaned Dataplor (`dataplor_id`, `name`, `address`, `latitude`, `longitude`, `business_category`, `historical_popularity_scores`, `historical_sentiment_scores`, `number_of_reviews`, the 7 `*_hours`) or the same with `dataplor_*` names; prepared (below) |
+  | `altscore_file` | Parquet file or Spark folder | per point (`pos_id` = `dataplor_id` + `lat`/`latitude`, `lng`/`longitude`) or per client (`pos_id` of the client base, no coordinates); prepared (below) |
   | `priority_file` | CSV | priorización step 2 (default): `dataplor_id`, name, address, lat/long, category, hours, `match_no_match`, `city`, `number_of_reviews`, `validity_score`, `channel_cat`, `historical_popularity_scores_in_last_6_months`, `weighted_combined_score`, `probability_existence_cat` |
+- Sales (user, 2026-12-03: "if the sales are processed good, otherwise ... the average of unit cases per month
+  and per year and rename everything properly"), prepared before the run into
+  `data/runs/<thread>/sales_priority/inputs/sales_prepared.csv` (local only, no BOM: the repo reads latin-1):
+  - **procesado** (`pos_id`, `avg_per_year`, `avg_per_month`): kept.
+  - **resumido** (`pos_id`, `unit_cases_month`[, `unit_cases_year`]): `avg_per_month` = `unit_cases_month`.
+  - **crudo** (`pos_id`, `unit_cases`, month `month_445|month|period|yyyymm` in yyyymm, e.g. product × month): unit
+    cases summed per client and month, then averaged over the months the client bought.
+  - `avg_per_year` = `avg_per_month` × 12 for resumido and crudo. Not total / calendar years: 24 months from
+    202410 to 202609 touch 3 years, so that gives 8 months' worth (Andina's resumed file has that ratio).
+  - `pos_id` loses leading zeros (sales send 10 digits, the client base 9). Another layout is asked again.
+  - At the end, clients with a negative average (returns above purchases) are left out; zero stays. The repo
+    models `log1p(sales)`, NaN below -1. Their count goes to the lineage and metadata (`clientes_con_ventas_negativas`).
+- Datamatch, Dataplor and priorización (user, 2026-12-03: "make that step to prepare the other inputs as well"),
+  prepared into `data/runs/<thread>/sales_priority/inputs/` (local only, no BOM):
+  - **Datamatch Front** (one row per client `.c` with its best Dataplor candidate `.o`): match = `total_score >`
+    threshold (answer `datamatch_threshold`, default `datamatch.step_cleanup_threshold`, the loop's rule); a point
+    two clients matched keeps the best scored. Every other Dataplor point is `no_match` with an empty `pos_id`
+    (the repo asserts it). A **final** datamatch gives only its `match` rows (it may list each client, so a point
+    twice and only matched points); the universe and the `no_match` come from the Dataplor file, as with Front.
+  - **Dataplor**: silver names → `dataplor_name`, `dataplor_address`, `dataplor_latitude`, `dataplor_longitude`;
+    only the columns the repo reads, one row per `dataplor_id`, plus `pos_id` / `match_no_match` of the datamatch.
+  - **Priorización**: `name`/`latitude`/`longitude` → `dataplor_*` when missing; `dataplor_address` from the
+    Dataplor and `match_no_match` from the datamatch when missing (an id not there is `no_match`). Rows and order
+    stay. Still missing a column → asked again. Prospects the datamatch calls `match` leave the deliverable in
+    step 8: their count is a POR VERIFICAR alert (`insumos_preparados.priorizacion_con_match`).
+  - **AltScore**: the repo reads it with `pos_id` = `dataplor_id` (its rows are the stores it scores; user,
+    2026-12-03). Its kind is told by its ids: most `pos_id` in Dataplor = per point, kept; otherwise per client
+    (Andina AR), placed with the client base coordinates (only id and coordinates are read), and every Dataplor
+    point takes the row of the **closest** client (user, 2026-12-03: "it should look to the closest point and
+    use that data"), written with its `dataplor_id` and `altscore_distance_m`. Never with `lat`/`lng`: with them
+    the repo's step 2 builds neighbourhood stats on columns it does not have yet (`LocationID`, `channel_type`,
+    `rating`) and stops; it takes the coordinates from the Dataplor file. Distance p50/p90/p99/max goes to the metadata (`altscore_distancia_m`). Only points
+    without coordinates are left out.
 - Run: the repo runs as it is, in a child process with this project's environment
   (`adapters/sales_priority_runner.py`): its `config.py` is loaded, every path is moved to
   `data/runs/<thread>/sales_priority/` and the inputs, `USE_ALTSCORE_DATAPLOR = True`, `CLIENT_CHANNEL_COL` and the
-  bottler's `POS_CHANNEL_MAP` (when configured) set; then scripts 1–6 and 8 (paths of 8 set on the script).
-  `7_build_map.py` is not run: its map loads CARTO tiles from a CDN (maps never call an API). The repo's files
-  are never edited or written.
+  bottler's `POS_CHANNEL_MAP` (when configured) set. Script 1 runs first on its own: it rewrites the
+  `GRADE_TARGET_DIST` line of the repo's `config.py` with the grade distribution of the training set (0 to 1;
+  user, 2026-12-03). `config.py` is then read again, and scripts 1–6 and 8 run with it (paths of 8 set on the
+  script), so 4 and 5 calibrate the grades to this country. The distribution goes to the metadata
+  (`grade_target_dist`). `7_build_map.py` is not run: its map loads CARTO tiles from a CDN (maps never call an
+  API). The agent never edits the repo's files; only that line of `config.py` is changed, by the repo's own
+  script 1.
 - Model (repo): grade classifier (RandomForest) + sales regressor (GBR) trained on the matched clients' sales,
   blended 50/50 with the channel × grade median. Step 8 keeps `no_match` prospects with existence high/moderate.
 - Deliverable: `sales_priority_<bottler>_<pais>_<fecha>.csv` (priority columns + `predicted_grade`,

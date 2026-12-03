@@ -549,7 +549,32 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Original client base (DWH path) when the thread did not record it",
     )
+    scoring = sub.add_parser(
+        "scoring-inputs",
+        help="Prepara los archivos pegados en el repo de scoring para correr su main.py",
+    )
+    scoring.add_argument("--pais", required=True, help="Carpeta del país (PAIS de config.py)")
+    scoring.add_argument("--ventas", required=True, help="En input_data/internal/<pais>")
+    scoring.add_argument("--clientes", required=True, help="En input_data/internal/<pais>")
+    scoring.add_argument("--datamatch", required=True, help="En input_data/internal/<pais>")
+    scoring.add_argument("--dataplor", required=True, help="En input_data/internal/<pais>")
+    scoring.add_argument("--altscore", required=True, help="En input_data/external/<pais>")
+    scoring.add_argument(
+        "--canal-col", default=None, help="CLIENT_CHANNEL_COL de config.py, para validarla"
+    )
+    scoring.add_argument(
+        "--umbral", type=float, default=None, help="Umbral de un datamatch del Front (0-1)"
+    )
+    scoring.add_argument(
+        "--repo", default=None, help="Repo de scoring (por defecto, el de config.yaml)"
+    )
     args = parser.parse_args(argv)
+
+    if args.command == "scoring-inputs":
+        from cleaning_agent.entrypoints.scoring_inputs import scoring_inputs_command
+
+        print(json.dumps(scoring_inputs_command(args), ensure_ascii=False, indent=2))
+        return 0
 
     if args.command == "sidecars":
         with open_app() as app:

@@ -19,7 +19,7 @@ Front and for priorización.
 | `Priorizacion_On_Premise` next to this repo | `ls ../../Priorizacion_On_Premise` | Path in `config.yaml` → `priorizacion.repo_dir`. Missing: `/limpiar-dataplor` clones it from `priorizacion.repo_url` (https://github.com/asuskf-kin/Priorizacion_On_Premise.git) and runs `uv sync` before the run starts. |
 | Azure credentials for **this** repo | `.env` with `AZURE_STORAGE_CONNECTION_STRING` (or `AZURE_STORAGE_ACCOUNT_URL` + `az login`) | Template: `.env.example`. Never commit `.env`; the agent never prints it. |
 | Azure credentials for **priorización** | its own `.env` (see its README) | Priorización reads and writes Azure itself. |
-| Sales priority repo (optional, last step) | `ls ../../enterprise-ko-prospect_scoring-growth_potential_scoring-dev_amadeo/code_base` | Path in `config.yaml` → `sales_priority.repo_dir`. No git access yet: it is the folder its author sent. Runs with this repo's environment; reads no `.env`. Missing: the step tells you and can only be skipped. |
+| Sales priority repo (optional, last step) | `ls ../../enterprise-ko-prospect_scoring-growth_potential_scoring/code_base` | Path in `config.yaml` → `sales_priority.repo_dir`. A git copy of the folder its author sent (`enterprise-ko-prospect_scoring-growth_potential_scoring-dev_amadeo`); its data folders are git-ignored. Runs with this repo's environment; reads no `.env`. Missing: clone it from `sales_priority.repo_url` (`git clone https://github.com/jcp-95/enterprise-ko-prospect_scoring-growth_potential_scoring.git ../../enterprise-ko-prospect_scoring-growth_potential_scoring`); without access, the sales priority step can only be skipped and `/correr-prospeccion` stops. |
 | Access to the Kin Front | https://kin-analytics.web.app/home | You run two Front steps by hand: Dataplor cleaning and Datamatch. |
 | Claude Code | the `/limpiar-dataplor` skill in `.claude/skills/` | Recommended way to run the agent: it asks you every question. |
 | LibreOffice (optional) | `soffice --version` | Only to preview the .pptx as PDF/PNG. |
@@ -79,7 +79,7 @@ Each row is one stop of the agent (`interrupt.kind`). "You" = the operator.
 | 15 | **Priorización** — config, period, input (the prospects), output dir | run (it writes to Azure itself, 15–50 min) | `bronze/ko/<pais>/<bottler>/providers/dataplor_on_premise_priority_<bottler>_<pais>/<fecha>/`. |
 | 16 | **Priorización metadata** — QA of both outputs | approve | Sidecars uploaded; the CSVs are verified, not re-sent. |
 | 17 | **Gold delivery package** — KO/BOTTLER CSVs and maps, opportunity Excel, deck | approve | `gold/…/prospecting-data/<fecha>/` + `results_ko/` + `results_bottler/`. Every sidecar carries the section `vtm` (the 16 fields of the team's log, spec §5.1). |
-| 18 | **Sales priority** (optional, last) — the agent checks the scoring repo is there, then asks the path of each file: sales (`pos_id`, `avg_per_year`, `avg_per_month`), client base + its channel column, Datamatch final, Dataplor with match/no_match, AltScore parquet, priorización step 2 (default) | `{"run": false}` to skip · `{"run": true, "sales_file": …, …}` | Runs 10–30 min in `data/runs/<thread>/sales_priority/`; a missing file or column is asked again. Then approve the upload to `gold/…/prospecting-data/<fecha>/sales_priority/` (CSV with grade and monthly physical cases + model reports). |
+| 18 | **Sales priority** (optional, last) — the agent checks the scoring repo is there, then asks each file as a link (`<container>/<blob>` or DWH path) or a local file: sales (processed, resumed `unit_cases_month` or raw per month with `unit_cases` + `month_445`: the agent averages per month and per year = month × 12), client base + its channel column, Datamatch (Front `id.c`/`id.o`/`total_score` or final; match = score > `datamatch_threshold`, default the loop's), cleaned Dataplor (silver or `dataplor_*`), AltScore parquet (file or Spark folder; per point, or per client: each Dataplor point takes the closest client's row, `pos_id` = `dataplor_id`), priorización step 2 (default; renamed and completed by the agent) | `{"run": false}` to skip · `{"run": true, "sales_file": …, …}` | Runs 10–30 min in `data/runs/<thread>/sales_priority/`; a missing file or column is asked again. Then approve the upload to `gold/…/prospecting-data/<fecha>/sales_priority/` (CSV with grade and monthly physical cases + model reports). |
 | — | **Lineage** | — | `data/runs/<thread>/dataplor_pipeline_metadata.json`, with the `vtm` section first. |
 
 Every upload shows the files, the destination and the QA before anything leaves the machine. Answer
@@ -148,6 +148,31 @@ base of step 1. The country polygon is read from `data/reference/limites/<pais>/
   inside as `etapa_linaje`; running it twice gives the same files. Replacing the sidecars in Azure is a separate,
   confirmed upload (`"replace": true`).
 - **Commit**: code changes only; `data/` and `.env` are git-ignored.
+
+### Prospección de potencial de ventas sola (`main.py` del repo de scoring)
+
+Skill `/correr-prospeccion` (user, 2026-12-03). Steps:
+
+0. Check that the scoring repo is there (`code_base/config.py` and `main.py`). If not, clone it (row above).
+   Without access, stop. `scoring-inputs` also stops with the clone command.
+1. Pick the country. It is `PAIS` in `<repo>/code_base/config.py`, the lowercase name: `'argentina'`.
+2. Run `uv run python <repo>/code_base/config.py`. It creates `input_data/{internal,external}/<pais>` and
+   `output_data/…/<pais>`.
+3. Paste the files:
+   - `internal/<pais>`: sales, client base, datamatch and Dataplor.
+   - `external/<pais>`: AltScore.
+   - Columns as in `config.py` and the repo's README.
+4. Add the client channel values to `POS_CHANNEL_MAP`. Values not in the map become `"other"`.
+5. Run `uv run python -m cleaning_agent scoring-inputs --pais <pais> --ventas … --clientes … --datamatch …
+   --dataplor … --altscore … --canal-col <col>`.
+   - It writes `*_prepared.*` next to the pasted files and changes none of them.
+   - It prints the `config.py` lines.
+6. Put those lines in `config.py`.
+7. Run `uv run python <repo>/code_base/main.py`. It takes several minutes.
+   - Step 1 writes `GRADE_TARGET_DIST`.
+   - Results go to `output_data/<pais>/{reports,predictions}`.
+
+Everything under `input_data/` and `output_data/` is git-ignored in that repo.
 
 ---
 

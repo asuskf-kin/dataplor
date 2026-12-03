@@ -5,13 +5,18 @@ Started by ``adapters/sales_priority.py`` as
 process: the repo's scripts print to stdout, import a module named ``config`` and keep
 models in memory, so they must not share the agent's process.
 
-The repo's files are never edited (same rule as priorización's YAML). Its
+The agent never edits the repo's files (same rule as priorización's YAML). Its
 ``config.py`` is executed into a fresh module, every path in it is pointed at this
 run's work folder and inputs, and that module is registered as ``config`` before each
 script is imported: Python looks in ``sys.modules`` before ``sys.path``, so the
 scripts' ``from config import ...`` gets this run's values. ``8_merge_priority.py``
 keeps its two paths in the script itself; they are set on the loaded module before
 its ``main()`` runs.
+
+The repo's own step 1 rewrites ``GRADE_TARGET_DIST`` in ``config.py`` with the grade
+distribution of the training set (user, 2026-12-03). So step 1 runs, ``config.py`` is
+read again with this run's values on top, step 1 runs again with it, and then steps
+2-6 and 8: steps 4 and 5 calibrate the grades to this country's distribution.
 """
 
 import argparse
@@ -27,6 +32,7 @@ from typing import Any
 
 from cleaning_agent.domain.sales_priority import (
     CONFIG_MODULE,
+    CONFIG_WRITER,
     MERGE_SCRIPT,
     PIPELINE_SCRIPTS,
 )
@@ -112,17 +118,28 @@ def run_script(
     main()
 
 
+def activate_config(code_dir: Path, spec: Mapping[str, Any]) -> types.ModuleType:
+    """config.py as it is on disk now, with this run's values, as module ``config``."""
+    config = load_config(code_dir, spec)
+    for folder in OUTPUT_DIRS:
+        Path(getattr(config, folder)).mkdir(parents=True, exist_ok=True)
+    sys.modules["config"] = config
+    return config
+
+
 def run(spec: Mapping[str, Any]) -> dict[str, Any]:
     log = get_logger(str(spec["correlation_id"]))
     code_dir = Path(spec["code_dir"])
     work = Path(spec["work_dir"])
     work.mkdir(parents=True, exist_ok=True)
-    config = load_config(code_dir, spec)
-    for folder in OUTPUT_DIRS:
-        Path(getattr(config, folder)).mkdir(parents=True, exist_ok=True)
-    sys.modules["config"] = config
+    config = activate_config(code_dir, spec)
     # Relative writes of any script land in the work folder, never in the repo
     os.chdir(work)
+    log.info("Sales priority: %s (writes GRADE_TARGET_DIST)", CONFIG_WRITER)
+    run_script(code_dir, CONFIG_WRITER)
+    # Read the distribution step 1 just wrote, then step 1 again with it (user rule)
+    config = activate_config(code_dir, spec)
+    log.info("Sales priority: GRADE_TARGET_DIST = %s", config.GRADE_TARGET_DIST)
     for script in PIPELINE_SCRIPTS:
         log.info("Sales priority: %s", script)
         run_script(code_dir, script)
@@ -138,6 +155,9 @@ def run(spec: Mapping[str, Any]) -> dict[str, Any]:
     )
     reports = Path(config.REPORTS_DIR)
     return {
+        "grade_target_dist": {
+            str(k): float(v) for k, v in dict(config.GRADE_TARGET_DIST).items()
+        },
         "deliverable": str(deliverable),
         "predictions": str(config.FINAL_OUTPUT),
         "reports": sorted(

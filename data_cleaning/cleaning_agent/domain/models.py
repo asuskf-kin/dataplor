@@ -20,6 +20,7 @@ from pydantic import (
 )
 
 from cleaning_agent.domain.sales_priority import INPUT_KEYS as SALES_PRIORITY_INPUTS
+from cleaning_agent.domain.sales_priority import spec_for
 
 MAX_PATH_LENGTH = 1024
 # Azure container rules: 3-63 chars, lowercase letters, digits and single hyphens
@@ -671,14 +672,16 @@ class SalesPriorityDecision(_Answer):
     client_channel_column: str | None = Field(
         None, pattern=r"^[A-Za-z0-9_ -]{1,80}$"
     )
+    # Match = total_score above it, for a Front datamatch; empty = the Datamatch
+    # loop's cleanup threshold (config datamatch.step_cleanup_threshold)
+    datamatch_threshold: float | None = Field(None, gt=0, lt=1)
 
     @field_validator(*SALES_PRIORITY_FILES)
     @classmethod
     def _path(cls, value: str | None, info: ValidationInfo) -> str | None:
         if value is None or value == "":
             return None
-        suffixes = (".parquet",) if info.field_name == "altscore_file" else (".csv",)
-        return _check_path(value, suffixes)
+        return _check_path(value, spec_for(str(info.field_name)).suffixes)
 
     @model_validator(mode="after")
     def _complete(self) -> Self:
@@ -720,6 +723,44 @@ class SalesPriorityResult(BaseModel):
     predictions: str  # every no-match prospect with its features (6_final_output.py)
     reports: list[str]  # validation PNGs and model_summary.txt (5_analysis_output.py)
     log: str
+    # Grade distribution of the training set that step 1 wrote to config.py
+    grade_target_dist: dict[str, float] = Field(default_factory=dict)
+
+
+class SalesPrepared(BaseModel):
+    """The sales file as the repo reads it: pos_id, avg_per_year, avg_per_month."""
+
+    path: str
+    source_format: str  # SalesFormat value: procesado | resumido | crudo
+    clients: int  # clients written
+    dropped_negative: int = 0  # clients left out: negative net sales (returns)
+
+
+class SalesInputsPrepared(BaseModel):
+    """Datamatch, Dataplor and priorización as the repo reads them (local files)."""
+
+    datamatch_file: str
+    dataplor_file: str
+    priority_file: str | None = None  # None when no priorización was given (main.py)
+    datamatch_format: str  # DatamatchFormat value: front | final
+    dataplor_format: str  # DataplorFormat value: silver | repo
+    threshold: float | None = None  # used only with a Front datamatch
+    matches: int
+    no_matches: int
+    priority_rows: int = 0
+    # Prospects of the priorización the Datamatch calls match: step 8 leaves them out
+    priority_matched: int = 0
+    priority_renamed: list[str] = Field(default_factory=list)
+    priority_filled: list[str] = Field(default_factory=list)
+    altscore_file: str
+    altscore_format: str  # AltscoreFormat value: puntos | clientes
+    altscore_points: int  # Dataplor points with AltScore (the repo's stores)
+    # no_match prospects (of the priorización, or of the Datamatch without one) with
+    # AltScore: only those get a prediction
+    prospects_with_altscore: int
+    prospects_no_match: int
+    # Distance (m) from each point to the AltScore point it took: p50, p90, p99, max
+    altscore_distance_m: dict[str, float] = Field(default_factory=dict)
 
 
 class SalesPriorityStaged(BaseModel):
