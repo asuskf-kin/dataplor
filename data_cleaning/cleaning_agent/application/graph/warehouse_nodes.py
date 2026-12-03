@@ -23,6 +23,7 @@ from cleaning_agent.application.graph.nodes import (
     _ok,
     _retry,
     _validate,
+    franchises_removed,
     layer_dir,
     record_stage,
     upstream_of,
@@ -952,6 +953,7 @@ def _prospects_report(
             known_step=step,
             lodging_rentals=dict(result.lodging_rentals),
             upstream=upstream_of(state),
+            remove_franchises=franchises_removed(state),
         )
     except (RuntimeError, OSError, ValueError, KeyError) as exc:
         _logger(state).warning("Executive report with Datamatch failed: %s", exc)

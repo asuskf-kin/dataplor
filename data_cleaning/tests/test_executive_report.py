@@ -241,6 +241,17 @@ def test_manual_deletions_can_be_disabled(paths: dict[str, Path]) -> None:
     assert result.summary["warnings"] == 0
 
 
+def test_kept_franchises_stay_in_the_channel_csv(paths: dict[str, Path]) -> None:
+    """"Solo marcar" (remove: false): the deliverable keeps the marked franchises."""
+    result = _run(paths, apply_manual_deletions=False)
+
+    csv = paths["out"] / "dataplor_final_pipeline_output_mx_on_premise.csv"
+    assert csv in result.files
+    assert not any(f.name.endswith("_sin_franquicias.csv") for f in result.files)
+    kept = set(pd.read_csv(csv, encoding="utf-8-sig")["dataplor_id"])
+    assert {"p09", "p10"} <= kept
+
+
 def test_missing_drop_csvs_flags_the_reconciliation_gap(paths: dict[str, Path]) -> None:
     for f in paths["dropped"].glob("*.csv"):
         f.unlink()

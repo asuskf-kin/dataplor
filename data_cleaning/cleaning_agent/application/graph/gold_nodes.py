@@ -101,7 +101,10 @@ def _dataplor_clean(state: CleaningState) -> str:
     paths = [o.path for group in outputs for o in group]
     in_silver = [p for p in paths if "silver" in p.replace("\\", "/").split("/")]
     clean = [p for p in in_silver if p.endswith("_sin_franquicias.csv")]
-    return (clean or in_silver or [str(state.get("output_path") or "")])[-1]
+    # With "solo marcar" there is no _sin_franquicias file: the channel CSV is the
+    # cleaned Dataplor, not whatever silver file (PDF, Excel) was recorded last
+    csvs = [p for p in in_silver if p.endswith(".csv")]
+    return (clean or csvs or in_silver or [str(state.get("output_path") or "")])[-1]
 
 
 def registry_for(

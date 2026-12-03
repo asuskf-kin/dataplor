@@ -1,5 +1,13 @@
 # Decisions
 
+## 2026-11-30: "Solo marcar" franquicias no las borra del CSV entregable
+
+- Qué: el reporte ejecutivo descuenta franquicias del CSV del canal (`…_<canal>_sin_franquicias.csv`) solo si en
+  `confirm_franchises` la persona eligió eliminarlas (`remove: true`). Con `remove: false` el CSV sale como
+  `…_<canal>.csv` con los registros marcados (`es_franquicia = Sí`).
+- Por qué: en cl/embonor (hilo `dataplor-20261130-110505-823b`) la persona eligió "No, solo marcar" y el CSV igual
+  quitó 307 franquicias On Premise; el paso gold toma ese CSV como "Dataplor limpio", así que la decisión se perdía.
+
 ## 2026-11-09: Agentic flow with LangGraph, Claude Code as the harness
 
 - **LangGraph for the flow.** It passes the skill's 3-of-5 rule: human approval mid-run (4 interrupts), resume

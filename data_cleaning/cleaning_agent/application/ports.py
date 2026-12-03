@@ -148,6 +148,7 @@ class ExecutiveReportPort(Protocol):
         known_step: str | None = None,
         lodging_rentals: dict[str, str] | None = None,
         upstream: list[tuple[str, int]] | None = None,
+        remove_franchises: bool = True,
     ) -> ExecutiveReportOutcome: ...
 
 
