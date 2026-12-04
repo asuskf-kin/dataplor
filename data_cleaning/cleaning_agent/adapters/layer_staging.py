@@ -97,6 +97,33 @@ def _rows(pairs: list[tuple[str, Any]]) -> str:
     return "".join(f"<tr><th>{_e(k)}</th><td>{_e(v)}</td></tr>" for k, v in pairs)
 
 
+# Rows of the category table on the QA page; the rest are summed in one line
+CATEGORY_ROWS = 60
+
+
+def _category_rows(by_category: dict[str, int], title: str) -> str:
+    """Card with the removed points per business_category (bronze only)."""
+    if not by_category:
+        return ""
+    ranked = sorted(by_category.items(), key=lambda kv: (-kv[1], kv[0]))
+    rows = "".join(
+        f"<tr><td><code>{_e(k)}</code></td><td class='num'>{v:,}</td></tr>"
+        for k, v in ranked[:CATEGORY_ROWS]
+    )
+    rest = ranked[CATEGORY_ROWS:]
+    if rest:
+        rows += (
+            f"<tr><td>Otras {len(rest):,} categorías</td>"
+            f"<td class='num'>{sum(v for _, v in rest):,}</td></tr>"
+        )
+    total = sum(by_category.values())
+    return (
+        f"<section class='card'><h2>{_e(title)}</h2>"
+        f"<p>{total:,} puntos en {len(ranked):,} categorías (business_category).</p>"
+        f"<table>{rows}</table></section>"
+    )
+
+
 def qa_html(meta: dict[str, Any], brand: KinBrand) -> str:
     """QA page of a layer file, on-brand (fonts, tokens and logo embedded)."""
     qa = meta.get("qa", {})
@@ -112,6 +139,12 @@ def qa_html(meta: dict[str, Any], brand: KinBrand) -> str:
             for k, v in qa.get("eliminadas_por_motivo", {}).items()
         )
         or "<tr><td colspan='2'>Ninguno</td></tr>"
+    )
+    categories = _category_rows(
+        qa.get("eliminadas_por_categoria", {}), "Categorías que no venden bebidas"
+    ) + _category_rows(
+        qa.get("eliminadas_canal_moderno", {}),
+        "Canal moderno (cadena o formato moderno)",
     )
     origins = "".join(
         f"<li><code>{_e(o)}</code></li>"
@@ -155,7 +188,7 @@ def qa_html(meta: dict[str, Any], brand: KinBrand) -> str:
 </section>
 <div class="stats">{stat_html}</div>
 <section class="card"><h2>Por qué se limpiaron</h2><table>{removed}</table></section>
-<section class="card"><h2>Checks</h2><table>{checks}</table></section>
+{categories}<section class="card"><h2>Checks</h2><table>{checks}</table></section>
 <section class="card"><h2>Paths de origen</h2><ul>{origins}</ul>
 <h2>Destinos</h2><ul>{destinations}</ul></section>
 <section class="card"><h2>Resumen</h2><table>{

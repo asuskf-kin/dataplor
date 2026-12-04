@@ -26,7 +26,7 @@ close they are to current routes — and deliver it to the warehouse and to the 
 - **Brand**: every HTML/PDF/Excel/deck follows the Kin brand (fonts, tokens, logo files, never the
   "Let knowledge in" tagline). **Maps never call an API**.
 
-## 3. Flow (54 steps)
+## 3. Flow (59 steps)
 
 `*` = waits for the person. Status of every step: `data/runs/<thread>/PROGRESS.md`.
 
@@ -46,6 +46,7 @@ close they are to current routes — and deliver it to the warehouse and to the 
 | Gold prospects | `stage_prospects` → `confirm_prospects*` → `upload_prospects` |
 | Priorización | `ask_priorizacion*` → `run_priorizacion` → `stage_priorizacion` → `confirm_priorizacion*` → `upload_priorizacion` |
 | Gold package | `stage_gold_package` → `confirm_gold_package*` → `upload_gold_package` |
+| Sales priority (optional) | `ask_sales_priority*` → `run_sales_priority` → `stage_sales_priority` → `confirm_sales_priority*` → `upload_sales_priority` (asked once the rest is done; `{"run": false}` skips it) |
 | Close | `build_lineage` |
 
 ## 4. Steps and rules
@@ -54,7 +55,25 @@ close they are to current routes — and deliver it to the warehouse and to the 
 - Intake order is fixed: country ISO 2 → bottler → tradicional/moderno → on/off premise/ambos → raw path.
 - Pre-filter modes: **distancia** (points inside the territory GeoJSON) or **client bottler** (points within
   `radius_m` of a client). Both keep only active + open points and stream the parquet in batches.
-- Bronze QA: rows read = removed (by reason) + kept; the file has the kept rows.
+- Both also drop the points whose category cannot sell beverages (`exclude_non_beverage`, on by default;
+  `domain/beverage_categories.py`): every `business_category` of the groups `civil_society`, `healthcare`,
+  `professional_services`, `automotive_services`, `home_services`, `beauty` and `transportation_services`
+  except `KEEP_CATEGORIES` (pharmacy, rest/truck stops, social clubs, confectionery…), plus the listed
+  categories of mixed groups (clothing or hardware stores, playgrounds, tour agencies, `vacation_rental`…).
+  A category not listed in a mixed group stays; a point without `business_category` stays.
+- A **tradicional** run also drops modern trade (`exclude_modern_trade`, proposed on when the intake says
+  tradicional; `domain/modern_trade.py`): every point with `chain_name` or `chain_id`, and the modern
+  formats (supermarket, hypermarket, shopping_center, department_store, outlet, warehouse/wholesale club,
+  discount_store, wholesaler) even without a chain. An independent pharmacy, gas station or convenience
+  store stays. Order per point: coordinates → status → category → modern trade → territory/radius, each
+  removed point counted once.
+- Bronze QA: rows read = removed (by reason) + kept; the file has the kept rows. The QA page lists the
+  non-beverage and the modern-trade points per `business_category`, and a check makes each list add up to
+  its reason.
+- Bronze also ships `<name>_custom_bcat.xlsx` (`adapters/category_report.py`), the team's custom_bcat layout:
+  KEEP (categories in the bronze file, count, `Included`) beside DISCARD (non-beverage categories removed,
+  count, `Excluded`), plus a sheet "Canal moderno". Category names and counts only; it is the starting point
+  of the Front's custom business category file (guide, "BCAT Tagging").
 
 ### 4.2 Cleaning (modules 1–7) and franchises
 | # | Module | Removes |
@@ -87,8 +106,13 @@ close they are to current routes — and deliver it to the warehouse and to the 
   The `_qa.html` carries a static map (matplotlib PNG embedded, no API, tiles, CDN or JS): country and
   province outlines from the same local IGN files, valid clients, and the dropped ones that have a location
   (outside, isolated, other channel) plus the corrected rows, in the `MAP_PALETTE` colours.
-- Each step: the Front matches the client base (`.c` columns) against the cleaned Dataplor (`.o` columns)
-  with the step JSON. A client with `total_score > 0.5` (`datamatch.step_cleanup_threshold`) already has
+- Each step: the Front matches the cleaned Dataplor (`.c` columns, possible prospects; JSON block `client`)
+  against the client base (`.o` columns; JSON block `options`) with the step JSON (user, 2026-12-04;
+  `domain/front_datamatch.py`). Numeric ids the Front writes as `1234567.0` are compared without the `.0`.
+  The prospects are the silver Dataplor minus the points matched in any step, so the Front's Datamatch runs
+  on silver. With weights position 0.6 / name 0.4 the step is answered with `umbral: 0.7` (runbook,
+  "Datamatch in the Front").
+  A client with `total_score > 0.5` (`datamatch.step_cleanup_threshold`) already has
   its Dataplor point and leaves the base.
 - Step outputs: reduced base (`clients_bottler_<bottler>_pasoN.csv`), matches, the JSON, the step QA
   page `datamatch_<bottler>_pasoN_qa.html`, and one cycle Excel for all steps (history, score bands, Front
@@ -178,6 +202,76 @@ User, 2026-11-23 ("agrega este qa después de pasar los pasos"), adapted from th
   `probability_existence_cat` low < 0.40 ≤ moderate < 0.80 ≤ high). Step 2 = H3 hexagon, population,
   distances, mobility terciles (36 columns).
 - QA: step 1 rows ≤ prospects; step 2 rows = step 1; the 7 geo columns present.
+
+### 4.5b Sales priority (external repo, optional, last; user 2026-12-03)
+- Asked after everything else (gold package uploaded, or the run ended after priorización). The person chooses
+  whether to run it. First the agent checks that the repo is there (`sales_priority.repo_dir`, today the folder
+  `enterprise-ko-prospect_scoring-growth_potential_scoring`, a git copy of `enterprise-ko-prospect_scoring-growth_potential_scoring-dev_amadeo` sent by its author):
+  `code_base/config.py`, scripts 1–6 and `8_merge_priority.py`. Missing repo → it cannot run.
+- Then it asks the path of **every** file (local or `<container>/<blob>`); any missing file, or a file without a
+  column the repo reads, is asked again — it never runs with a file missing:
+
+  | Input | Format | Columns the repo reads |
+  |---|---|---|
+  | `sales_file` | CSV or Parquet | any of 3 formats (below); the repo gets `pos_id`, `avg_per_year`, `avg_per_month` |
+  | `clients_file` | CSV | `pos_id` + the channel column (`client_channel_column`; `sales_priority.channels.<bottler>.column`) |
+  | `datamatch_file` | CSV | Front (`id.c`, `id.o`, `total_score`) or final (`dataplor_id`, `pos_id`, `match_no_match`); prepared (below) |
+  | `dataplor_file` | CSV | silver cleaned Dataplor (`dataplor_id`, `name`, `address`, `latitude`, `longitude`, `business_category`, `historical_popularity_scores`, `historical_sentiment_scores`, `number_of_reviews`, the 7 `*_hours`) or the same with `dataplor_*` names; prepared (below) |
+  | `altscore_file` | Parquet file or Spark folder | per point (`pos_id` = `dataplor_id` + `lat`/`latitude`, `lng`/`longitude`) or per client (`pos_id` of the client base, no coordinates); prepared (below) |
+  | `priority_file` | CSV | priorización step 2 (default): `dataplor_id`, name, address, lat/long, category, hours, `match_no_match`, `city`, `number_of_reviews`, `validity_score`, `channel_cat`, `historical_popularity_scores_in_last_6_months`, `weighted_combined_score`, `probability_existence_cat` |
+- Sales (user, 2026-12-03: "if the sales are processed good, otherwise ... the average of unit cases per month
+  and per year and rename everything properly"), prepared before the run into
+  `data/runs/<thread>/sales_priority/inputs/sales_prepared.csv` (local only, no BOM: the repo reads latin-1):
+  - **procesado** (`pos_id`, `avg_per_year`, `avg_per_month`): kept.
+  - **resumido** (`pos_id`, `unit_cases_month`[, `unit_cases_year`]): `avg_per_month` = `unit_cases_month`.
+  - **crudo** (`pos_id`, `unit_cases`, month `month_445|month|period|yyyymm` in yyyymm, e.g. product × month): unit
+    cases summed per client and month, then averaged over the months the client bought.
+  - `avg_per_year` = `avg_per_month` × 12 for resumido and crudo. Not total / calendar years: 24 months from
+    202410 to 202609 touch 3 years, so that gives 8 months' worth (Andina's resumed file has that ratio).
+  - `pos_id` loses leading zeros (sales send 10 digits, the client base 9). Another layout is asked again.
+  - At the end, clients with a negative average (returns above purchases) are left out; zero stays. The repo
+    models `log1p(sales)`, NaN below -1. Their count goes to the lineage and metadata (`clientes_con_ventas_negativas`).
+- Datamatch, Dataplor and priorización (user, 2026-12-03: "make that step to prepare the other inputs as well"),
+  prepared into `data/runs/<thread>/sales_priority/inputs/` (local only, no BOM):
+  - **Datamatch Front** (Dataplor side `.c`, client side `.o`): match = `total_score >`
+    threshold (answer `datamatch_threshold`, default `datamatch.step_cleanup_threshold`, the loop's rule); a point
+    two clients matched keeps the best scored. Every other Dataplor point is `no_match` with an empty `pos_id`
+    (the repo asserts it). A **final** datamatch gives only its `match` rows (it may list each client, so a point
+    twice and only matched points); the universe and the `no_match` come from the Dataplor file, as with Front.
+  - **Dataplor**: silver names → `dataplor_name`, `dataplor_address`, `dataplor_latitude`, `dataplor_longitude`;
+    only the columns the repo reads, one row per `dataplor_id`, plus `pos_id` / `match_no_match` of the datamatch.
+  - **Priorización**: `name`/`latitude`/`longitude` → `dataplor_*` when missing; `dataplor_address` from the
+    Dataplor and `match_no_match` from the datamatch when missing (an id not there is `no_match`). Rows and order
+    stay. Still missing a column → asked again. Prospects the datamatch calls `match` leave the deliverable in
+    step 8: their count is a POR VERIFICAR alert (`insumos_preparados.priorizacion_con_match`).
+  - **AltScore**: the repo reads it with `pos_id` = `dataplor_id` (its rows are the stores it scores; user,
+    2026-12-03). Its kind is told by its ids: most `pos_id` in Dataplor = per point, kept; otherwise per client
+    (Andina AR), placed with the client base coordinates (only id and coordinates are read), and every Dataplor
+    point takes the row of the **closest** client (user, 2026-12-03: "it should look to the closest point and
+    use that data"), written with its `dataplor_id` and `altscore_distance_m`. Never with `lat`/`lng`: with them
+    the repo's step 2 builds neighbourhood stats on columns it does not have yet (`LocationID`, `channel_type`,
+    `rating`) and stops; it takes the coordinates from the Dataplor file. Distance p50/p90/p99/max goes to the metadata (`altscore_distancia_m`). Only points
+    without coordinates are left out.
+- Run: the repo runs as it is, in a child process with this project's environment
+  (`adapters/sales_priority_runner.py`): its `config.py` is loaded, every path is moved to
+  `data/runs/<thread>/sales_priority/` and the inputs, `USE_ALTSCORE_DATAPLOR = True`, `CLIENT_CHANNEL_COL` and the
+  bottler's `POS_CHANNEL_MAP` (when configured) set. Script 1 runs first on its own: it rewrites the
+  `GRADE_TARGET_DIST` line of the repo's `config.py` with the grade distribution of the training set (0 to 1;
+  user, 2026-12-03). `config.py` is then read again, and scripts 1–6 and 8 run with it (paths of 8 set on the
+  script), so 4 and 5 calibrate the grades to this country. The distribution goes to the metadata
+  (`grade_target_dist`). `7_build_map.py` is not run: its map loads CARTO tiles from a CDN (maps never call an
+  API). The agent never edits the repo's files; only that line of `config.py` is changed, by the repo's own
+  script 1.
+- Model (repo): grade classifier (RandomForest) + sales regressor (GBR) trained on the matched clients' sales,
+  blended 50/50 with the channel × grade median. Step 8 keeps `no_match` prospects with existence high/moderate.
+- Deliverable: `sales_priority_<bottler>_<pais>_<fecha>.csv` (priority columns + `predicted_grade`,
+  `grade_confidence_pct`, `predicted_monthly_physical_case`, agent CSV rules) + the model reports
+  (`validation_report.png`, `feature_importance.png`, `01_grade_histogram.png`, `model_summary.txt`) in
+  `gold/ko/<pais>/<bottler>/prospecting-data/<fecha>/sales_priority/`. The intermediate files (they carry the
+  clients' sales) stay in the run folder and are never uploaded.
+- QA: rows > 0 and ≤ priority rows; `dataplor_id` + the 3 prediction columns present; one row per
+  `dataplor_id`; at least one prediction (share without prediction goes to `POR VERIFICAR`); grades only
+  Iron/Bronze/Silver/Gold; no client column (`pos_id`, sales).
 
 ### 4.6 Gold delivery package (modelled on the approved Golfo package)
 - **Nearest client** (haversine BallTree) for every prospect → `ref_<column>_cercano`, `dist_ref_m`.

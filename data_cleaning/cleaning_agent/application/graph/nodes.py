@@ -30,6 +30,7 @@ from cleaning_agent.application.cleaning_catalog import (
 from cleaning_agent.application.graph.state import CleaningState
 from cleaning_agent.application.ports import (
     AuditPort,
+    CategoryReportPort,
     ClientValidationPort,
     DatamatchQAPort,
     DatamatchStepPort,
@@ -42,6 +43,7 @@ from cleaning_agent.application.ports import (
     PrefilterPort,
     PriorizacionPort,
     ProspectionQaPort,
+    SalesPriorityPort,
     StoragePort,
 )
 from cleaning_agent.domain.cleaning.step_metrics import analyze_step_drop
@@ -115,6 +117,8 @@ class Dependencies:
     client_validation: ClientValidationPort | None = None
     # QA de la prospección tras el Datamatch; None = el paso no corre
     prospection_qa: ProspectionQaPort | None = None
+    # Excel KEEP / DISCARD de business_category junto al bronze; None = no se genera
+    category_report: CategoryReportPort | None = None
     # Default container ONLY for the raw Dataplor (not for GeoJSON, clients or uploads)
     raw_container: str = "dataplorraw"
     # Default container of the Front step's result (user rule)
@@ -146,8 +150,21 @@ class Dependencies:
     registry_responsible: str = ""
     registry_registered_by: str = ""
     gold_client_columns: Mapping[str, Any] = field(default_factory=dict)
+    # Per "<pais>_<bottler>" (e.g. "cl_embonor"): a client base with its own column
+    # names; its keys replace the defaults above for that bottler only
+    gold_client_columns_by_bottler: Mapping[str, Mapping[str, Any]] = field(
+        default_factory=dict
+    )
     # Gold folder of the prospects (user, 2026-11-11): entity prospecting-data
     prospects_template: str = "{layer}/ko/{pais}/{bottler}/prospecting-data/{fecha}"
+    # Sales priority (last, optional step; user 2026-12-03). None = not offered.
+    sales_priority: SalesPriorityPort | None = None
+    # Its outputs: a folder of the gold package (user, 2026-12-03)
+    sales_priority_folder: str = "sales_priority"
+    # Per bottler: client channel column and channel map (config.yaml sales_priority)
+    sales_priority_channels: Mapping[str, Mapping[str, Any]] = field(
+        default_factory=dict
+    )
     # Silver folder of each loop step; the step folder (paso1, ...) goes below it.
     # Entity data_match_process, not dataplor: it is the Front's Datamatch (user rule)
     qa_process_template: str = (
@@ -458,6 +475,8 @@ def form_defaults(
         )
     else:
         defaults["parquet"] = raw
+        # A traditional-trade run drops chains and modern formats before bronze
+        defaults["exclude_modern_trade"] = state.get("channel") == "tradicional"
     return defaults
 
 

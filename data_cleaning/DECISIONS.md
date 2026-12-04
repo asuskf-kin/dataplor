@@ -1,5 +1,131 @@
 # Decisions
 
+## 2026-12-04: Datamatch del Front sobre silver, nombre comercial, pesos 0.6/0.4 y umbral 0.7
+
+- Qué: el runbook y la skill describen cómo armar el Datamatch en el Front para que cualquier persona lo
+  repita: Dataplor de silver en el bloque `client` (`.c`), base de clientes en `options` (`.o`), nombre
+  comercial del cliente, pesos 0.6/0.4/0/0 y `umbral: 0.7` en la respuesta del paso. Los prospectos siguen
+  saliendo de silver menos los puntos con match (`id.o` y score > umbral). Si se salta la limpieza del
+  Front, el paso del Front se responde con el bronze.
+- Por qué: la persona: "debí usar ese [silver] para el front y usa el umbral de 0.7 también para
+  filtrar. Actualiza tus docs para que el proceso se repita en cualquier pc". El config sigue en 0.5 para
+  otras ponderaciones.
+
+## 2026-12-04: En el Datamatch del Front, .c = Dataplor y .o = clientes del bottler
+
+- Qué: el agente lee el resultado del Front con `.c` = posibles prospectos (Dataplor, bloque `client` del
+  JSON) y `.o` = clientes del bottler (bloque `options`). Antes asumía lo contrario. La orientación vive en
+  `domain/front_datamatch.py` (paso del ciclo, página de umbral, QA de prospección, sales priority) y en
+  `config.yaml` (`datamatch.step_columns`). Los ids numéricos que el Front escribe como `1234567.0` se
+  comparan sin el `.0`.
+- Por qué: la persona lo corrigió: "Las columnas que terminen en .c son los posibles prospectos, mientras
+  que los que terminan en .o son los datos de los clientes que ya tiene la embotelladora". Con la
+  orientación al revés, el paso 1 de cl/embonor no cruzaba ningún cliente.
+
+## 2026-12-04: cl/embonor, Datamatch con nombre Fantasía, pesos 0.6/0.4 y umbral 0.7
+
+- Qué: en la corrida `dataplor-20261202-144051-d733` el Datamatch usa el nombre comercial del cliente
+  (Fantasía, o Nombre si está vacío), pesos posición 0.6 / nombre 0.4 / dirección 0 / fonética 0, y el paso
+  de limpieza del ciclo se responde con `umbral: 0.7` (no el 0.5 de `datamatch.step_cleanup_threshold`,
+  que queda igual para los demás bottlers).
+- Por qué: con 0.6/0.4 un par sin parecido de nombre llega a 0.6 solo por cercanía. Sobre bronze, > 0.5
+  marcaba 22.581 clientes con ~32% de evidencia de nombre; > 0.7 marca 7.628 con ~90% y captura ~94% de los
+  pares con nombre parecido. La persona eligió "Umbral 0.7".
+
+## 2026-12-03: Bronze genera el Excel custom_bcat (KEEP / DISCARD)
+
+- Qué: junto al parquet de bronze sale `<nombre>_custom_bcat.xlsx` con el formato del archivo que el equipo
+  arma a mano (custom_bcat Femsa Venezuela): KEEP (Included) y DISCARD (Excluded) lado a lado, por
+  business_category con conteo, más una hoja de canal moderno. Se sube con el bronze.
+- Por qué: la persona pidió "en la etapa de bronze genera ese excel"; la guía de prospección pide ese
+  Keep/Discard para el archivo de categorías del Front.
+
+## 2026-12-03: Corrida tradicional quita canal moderno antes de bronze
+
+- Qué: si la corrida es tradicional, el pre-filtro quita los puntos con cadena (`chain_name`/`chain_id`) y
+  los formatos modernos (supermercado, hipermercado, mall, tienda por departamento, outlet, mayorista,
+  club de precios), después del paso de categorías. Farmacias, bencineras y tiendas de conveniencia salen
+  solo si son de cadena. El formulario lo propone encendido (`exclude_modern_trade`) y se puede apagar.
+- Por qué: en cl/embonor el bronze tradicional llevaba 3.459 supermercados, 2.809 malls y 2.343 puntos de
+  cadena; la persona pidió "agrega un paso de filtrar canal moderno", como pide la guía de prospección
+  (paso 1, punto 4: supermercados y cadenas no son tradicional).
+
+## 2026-12-03: Categorías que no venden bebidas salen antes de bronze
+
+- Qué: el pre-filtro (distancia y client bottler) quita los puntos cuya categoría no puede vender
+  bebidas (`domain/beverage_categories.py`), después del estado y antes del radio/territorio. El QA de
+  bronze los cuenta como motivo propio y los lista por `business_category`.
+- Por qué: en cl/embonor (hilo `dataplor-20261202-144051-d733`) el bronze llevaba al Front paraderos,
+  iglesias, condominios, doctores y talleres; la persona pidió quitarlos "como un paso antes de subir a
+  bronze". Grupos enteros (`main_category`) cubren la cola larga (> 4.000 categorías en Chile); en grupos
+  mixtos solo sale lo listado, para que un punto dudoso llegue al Front en vez de perderse.
+
+## 2026-12-03: Sales priority como último paso opcional
+
+- Qué: al terminar todo (paquete gold subido, o la corrida que acaba tras la priorización) el agente pregunta
+  si corre sales priority (growth potential scoring: grado Iron–Gold y cajas físicas por mes estimadas por
+  prospecto, entrenado con las ventas de los clientes con match). `{"run": false}` va al linaje.
+- Repo externo, corrido tal cual: "This is another repo run process". No hay acceso git todavía; es la carpeta
+  `enterprise-ko-prospect_scoring-growth_potential_scoring-dev_amadeo` que mandó su autor (`sales_priority.repo_dir`).
+  No tiene CLI y sus rutas (Venezuela) están en `code_base/config.py`: un proceso hijo carga ese config, cambia
+  sus rutas por las de la corrida y corre los scripts 1–6 y 8. El repo no se edita ni se escribe. Usa el entorno
+  de este proyecto (el repo no fija dependencias y todas las que usa ya están aquí).
+- "the agent first checks for this other repo to exist, then asks for the paths of each file that is required
+  for this sales priority. No run if any of these files are missing": sin repo solo se puede saltar; un archivo
+  que no existe, o sin una columna que el repo lee, se vuelve a preguntar. AltScore es obligatorio.
+- Salidas en `gold/ko/<pais>/<bottler>/prospecting-data/<fecha>/sales_priority/` (respuesta del usuario): CSV
+  entregable (reglas CSV del agente) + reportes del modelo, con sidecars. Los intermedios (traen ventas de
+  clientes) quedan en `data/runs/<hilo>/sales_priority/`.
+- Ventas (usuario, 2026-12-03): "First ask the user the data, like the sales, they should send you a link or a
+  file. If the sales are processed good, otherwise create a script to have the average of unit cases per month and
+  per year and rename everything properly". Se aceptan procesadas, resumidas (`unit_cases_month`) o crudas por mes;
+  por año = por mes × 12, no total / años calendario (el resumido de Andina daba ×8 porque 24 meses tocan 3 años).
+  "just remove the negative of sales at the end": al final se quitan los clientes con promedio negativo
+  (devoluciones mayores a compras; Andina: 152 de 68,288); los en cero se quedan. `log1p` de un valor < -1 es NaN
+  y detiene el regresor del repo. Se reporta cuántos quedaron fuera.
+- "make that step to prepare the other inputs as well": el Datamatch del Front (`id.c`, `id.o`, `total_score`)
+  pasa a `dataplor_id`, `pos_id`, `match_no_match` con la misma regla del ciclo (score > umbral de limpieza, 0.5);
+  el universo es el Dataplor silver (lo demás es no_match). El silver se renombra a `dataplor_*` y la priorización
+  recibe `dataplor_*`, `dataplor_address` y `match_no_match`. Andina AR con 0.5: 19,878 match, 36,109 no_match;
+  8,787 de los 40,595 prospectos de la priorización salen como match (el paso 8 los deja fuera): queda como alerta.
+- AltScore (user, 2026-12-03): "we should have pos_id in each altscore data, but that id should be the
+  dataplor_id" y "it should look to the closest point and use that data". El enriched de Andina AR (carpeta
+  Spark de ko-db) viene por `pos_id` de cliente y sin coordenadas: se ubica con las coordenadas de la base de
+  clientes y cada punto de Dataplor toma la fila del cliente más cercano (KD-tree, distancia de gran círculo),
+  con `pos_id` = `dataplor_id`. Primero se probó por hexágono H3 res 9 (los valores son iguales dentro de la
+  celda), pero solo cubría 9,933 de 31,808 prospectos no_match; el más cercano los cubre a todos y la distancia
+  queda en la metadata para revisar.
+- `7_build_map.py` no corre: su mapa usa teselas de CARTO por CDN y los mapas no llaman APIs.
+- Pendiente de la persona: mapa de canales de Andina (`pos_channel`: TRADICIONAL, COMER & BEBER…) a
+  on_premise / traditional_trade / modern_trade; sin él el repo usa su `POS_CHANNEL_MAP` (Venezuela) y los
+  canales que no conoce quedan "other".
+- Repo (user, 2026-12-03: "I copied the repo to this one ... let's use that one for now"): `sales_priority.repo_dir`
+  apunta a `enterprise-ko-prospect_scoring-growth_potential_scoring` (copia con git de `enterprise-ko-prospect_scoring-growth_potential_scoring-dev_amadeo`). Ahí `input_data/` y `output_data/` quedan en
+  `.gitignore` salvo sus `.gitkeep` (ventas y ubicaciones de clientes nunca van al repo).
+- Prospección con `main.py` (user, 2026-12-03: "when a user tells you to run prospection, you must ask them the
+  country, then run the config.py to create the folders and ask the user to paste the files in the proper folders"):
+  skill `/correr-prospeccion`. Pregunta el país (`PAIS` de `config.py`), corre `config.py` (crea las carpetas), pide
+  pegar los archivos, los prepara con `scoring-inputs`, cambia las rutas de `config.py` y corre `main.py` (1 → 7).
+  Esta vez el agente sí edita `config.py` (país, archivos, canal), porque así lo pidió el usuario. Se prepara porque
+  tal como llegan `main.py` falla o casi no puntúa (AltScore por cliente con lat/lng, datamatch final con solo los
+  match); lo pegado no se toca, se escribe `*_prepared.*` al lado. Con `main.py` el paso 1 no se corre dos veces: cada
+  script es su propio proceso, así que 4 y 5 ya leen el `GRADE_TARGET_DIST` que escribe 1. La priorización es
+  opcional en la preparación (solo la usa `8_merge_priority.py`, que `main.py` no corre).
+- Repo de scoring antes de la prospección (user, 2026-12-03: "check that a user has the
+  enterprise-ko-prospect_scoring-growth_potential_scoring repo before running prospection"): `/correr-prospeccion`
+  lo revisa primero y, si falta, lo clona de `sales_priority.repo_url`; sin acceso se detiene. `scoring-inputs`
+  también se detiene si faltan `config.py`, los scripts o `main.py`.
+- Canal Andina AR (user, 2026-12-03, "Apply and rerun"): `CLIENT_CHANNEL_COL = "pos_channel"` y en
+  `POS_CHANNEL_MAP` TRADICIONAL → traditional_trade, COMER & BEBER → on_premise, AUTOSERVICIOS / SUPERMERCADOS /
+  HIPERMERCADOS / PETROLERAS → modern_trade, EMERGENTES / MAYORISTA → other. El canal no es feature del GBR: solo
+  elige la mediana de la tabla de uplift (canal × grado); los prospectos toman su canal de `business_category`.
+- `GRADE_TARGET_DIST` (user, 2026-12-03: "script 1 should modify that with the correct percentages it got (from 0
+  to 1) then run script 1 again and then run the others"): el paso 1 del repo reescribe esa línea de su
+  `config.py` con la distribución de grados del entrenamiento; el runner corre el paso 1, vuelve a leer
+  `config.py`, corre 1 de nuevo y luego 2–6 y 8. Antes se usaba la de Honduras (Silver 38.7%, Gold 30.5%, Bronze
+  23.4%, Iron 7.4%). Es el único cambio a archivos del repo y lo hace el repo, no el agente. El `config.py` queda
+  con la distribución del último país corrido.
+
 ## 2026-11-30: "Solo marcar" franquicias no las borra del CSV entregable
 
 - Qué: el reporte ejecutivo descuenta franquicias del CSV del canal (`…_<canal>_sin_franquicias.csv`) solo si en

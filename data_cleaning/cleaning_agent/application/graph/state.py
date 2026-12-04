@@ -101,6 +101,9 @@ class CleaningState(TypedDict, total=False):
     # Franchise review (Claude Code) and the person's decision
     franchises: dict[str, Any] | None
     priorizacion_outputs: list[str]
+    # Sales priority (last step): the person's answer (paths) and the run's local outputs
+    sales_priority: dict[str, object] | None
+    sales_priority_result: dict[str, object] | None
     # Appended by every stage: lineage records, their sidecar files and things to check
     lineage: Annotated[list[dict[str, object]], operator.add]
     sidecars: Annotated[list[str], operator.add]

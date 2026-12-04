@@ -29,6 +29,11 @@ from cleaning_agent.domain.models import (
     ProspectsResult,
     QAExploreResult,
     QARunResult,
+    SalesInputsPrepared,
+    SalesPrepared,
+    SalesPriorityResult,
+    SalesPriorityRun,
+    SalesPriorityStaged,
     StepMetric,
     UploadResult,
 )
@@ -578,6 +583,7 @@ class FakeDatamatchSteps:
     prospects: list[tuple[str, list[str], str]] = field(default_factory=list)
     known_in_file: int | None = None
     false_negatives: dict[str, str] = field(default_factory=dict)
+    non_beverage: dict[str, str] = field(default_factory=dict)
 
     def build_prospects(
         self,
@@ -586,11 +592,15 @@ class FakeDatamatchSteps:
         target: Path,
         excluded_states: list[str] | None = None,
         false_negatives: Mapping[str, str] | None = None,
+        non_beverage: Mapping[str, str] | None = None,
     ) -> ProspectsResult:
         self.prospects.append((cleaned_file, match_files, str(target)))
         self.false_negatives = dict(false_negatives or {})
+        self.non_beverage = dict(non_beverage or {})
         known = 10 * len(match_files)
-        removed = len(self.false_negatives)
+        # One prospect per non-beverage category leaves (dataplor id -> category)
+        removed_nb = {f"dp-{c}": c for c in self.non_beverage}
+        removed = len(self.false_negatives) + len(removed_nb)
         # One rented flat removed, with its CSV next to the prospects (uploaded after
         # them: priorización must still read the prospects)
         lodging = target.with_name(f"{target.stem}{LODGING_FILE_SUFFIX}.csv")
@@ -601,6 +611,7 @@ class FakeDatamatchSteps:
             rows_in=100,
             rows_out=100 - known - 1 - removed,
             false_negatives=self.false_negatives,
+            non_beverage=removed_nb,
             lodging_rentals={"dp-depto": "depto"},
             lodging_file=str(lodging),
         )
@@ -672,7 +683,11 @@ class FakeProspectionQa:
         if self.error:
             raise self.error
         self.prepared_with.append(
-            {"clients_file": clients_file, "match_files": match_files, "client_cols": dict(client_cols)}
+            {
+                "clients_file": clients_file,
+                "match_files": match_files,
+                "client_cols": dict(client_cols),
+            }
         )
         return ProspectionQaPrepared(
             out_dir=str(out_dir),
@@ -699,5 +714,114 @@ class FakeProspectionQa:
         return ProspectionQaResult(
             report=str(out / f"prospection_qa_report_{client}.html"),
             local_files=[str(out / "no_match_enriched.xlsx")],
-            summary={"falsos_negativos": prepared.mistakes, "veredicto": "insufficient"},
+            summary={
+                "falsos_negativos": prepared.mistakes,
+                "veredicto": "insufficient",
+            },
+        )
+
+
+@dataclass
+class FakeSalesPriority:
+    """The scoring repo: present unless ``missing``; every column there unless
+    listed in ``absent``; ``leak`` puts a client column in the deliverable."""
+
+    missing: list[str] = field(default_factory=list)
+    absent: set[str] = field(default_factory=set)
+    leak: bool = False
+    # None = sales in no accepted format (prepare_sales raises ValueError)
+    sales_format: str | None = "crudo"
+    # Set = a datamatch / Dataplor / priorización in no accepted format
+    inputs_error: str | None = None
+    priority_matched: int = 0
+    prospects_with_altscore: int = 6
+    runs: list[SalesPriorityRun] = field(default_factory=list)
+
+    def repo_dir(self) -> str:
+        return "../../scoring"
+
+    def missing_repo_files(self) -> list[str]:
+        return list(self.missing)
+
+    def columns(self, path: str) -> list[str]:
+        from cleaning_agent.domain.sales_priority import INPUTS
+
+        present = {c for spec in INPUTS for c in spec.columns}
+        present |= {"pos_channel", "lat", "lng"}
+        return sorted(present - self.absent)
+
+    def prepare_sales(self, source: str, target: Path) -> SalesPrepared:
+        if self.sales_format is None:
+            raise ValueError("formato de ventas no reconocido")
+        return SalesPrepared(
+            path=str(target), source_format=self.sales_format, clients=3
+        )
+
+    def exists(self, path: str) -> bool:
+        return False  # inputs go through the fake datasets / storage
+
+    def prepare_inputs(
+        self,
+        files: Mapping[str, str],
+        target_dir: Path,
+        threshold: float,
+    ) -> SalesInputsPrepared:
+        if self.inputs_error is not None:
+            raise ValueError(self.inputs_error)
+        return SalesInputsPrepared(
+            datamatch_file=str(target_dir / "datamatch_prepared.csv"),
+            dataplor_file=str(target_dir / "dataplor_prepared.csv"),
+            priority_file=str(target_dir / "priority_prepared.csv"),
+            datamatch_format="front",
+            dataplor_format="silver",
+            threshold=threshold,
+            matches=2,
+            no_matches=8,
+            priority_rows=10,
+            priority_matched=self.priority_matched,
+            priority_renamed=["latitude", "longitude", "name"],
+            priority_filled=["dataplor_address", "match_no_match"],
+            altscore_file=str(target_dir / "altscore_prepared.parquet"),
+            altscore_format="clientes",
+            altscore_points=9,
+            prospects_with_altscore=self.prospects_with_altscore,
+            prospects_no_match=6,
+            altscore_distance_m={
+                "p50": 40.0,
+                "p90": 300.0,
+                "p99": 900.0,
+                "max": 2000.0,
+            },
+        )
+
+    def run(self, run: SalesPriorityRun) -> SalesPriorityResult:
+        self.runs.append(run)
+        return SalesPriorityResult(
+            deliverable=f"{run.work_dir}/predictions/sales_priority.csv",
+            predictions=f"{run.work_dir}/predictions/potential_sales_final.csv",
+            reports=[f"{run.work_dir}/reports/validation_report.png"],
+            log=f"{run.work_dir}/sales_priority.log",
+        )
+
+    def stage(
+        self,
+        result: SalesPriorityResult,
+        priority_file: str,
+        target_dir: Path,
+        name: str,
+    ) -> SalesPriorityStaged:
+        from cleaning_agent.domain.sales_priority import PREDICTION_COLUMNS
+
+        return SalesPriorityStaged(
+            files=[
+                str(target_dir / f"{name}.csv"),
+                str(target_dir / f"{name}_validation_report.png"),
+            ],
+            priority_rows=10,
+            rows=6,
+            predicted_rows=5,
+            duplicated_ids=0,
+            grades={"Gold": 2, "Iron": 3},
+            columns=["dataplor_id", *PREDICTION_COLUMNS]
+            + (["pos_id"] if self.leak else []),
         )

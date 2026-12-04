@@ -76,6 +76,11 @@ STEP_ORDER: list[tuple[str, str]] = [
     ("stage_gold_package", "Gold: paquete KO / BOTTLER, Excel, mapas y deck + QA"),
     ("confirm_gold_package", "Gold: validar y aprobar subida del paquete"),
     ("upload_gold_package", "Gold: subida del paquete"),
+    ("ask_sales_priority", "Sales priority: ¿correr? (repo y archivos)"),
+    ("run_sales_priority", "Sales priority: grado y cajas por mes estimadas"),
+    ("stage_sales_priority", "Sales priority: espejo gold + QA"),
+    ("confirm_sales_priority", "Sales priority: validar y aprobar subida"),
+    ("upload_sales_priority", "Sales priority: subida a gold"),
     ("build_lineage", "Linaje de la corrida"),
 ]
 DATAMATCH_STEPS: set[str] = set()  # Datamatch is always part of the flow (flow v4)

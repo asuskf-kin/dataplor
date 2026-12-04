@@ -17,8 +17,8 @@ Every template below lives in `config.yaml`; never write a path by hand in code.
 | Step | Container | Path (Andina Argentina example) | Files | Config key |
 |---|---|---|---|---|
 | Raw Dataplor (input) | `dataplorraw` | `dataplor_raw_parquet/2026-10-15_ar.csv.parquet/part-*.snappy.parquet` | raw parquet | `dataplor_raw.container` |
-| Bronze (pre-filter) | `prospecting-data` | `bronze/ko/ar/andina/dataplor/20261109/distance/` (`clients_bottler/` in client mode) | `dataplor_distance_ar_andina_20261109.parquet` + sidecars | `dwh.path_template` |
-| Bronze copy beside the raw | `dataplorraw` | `dataplor_raw_parquet/2026-10-15_ar.csv.parquet/distance/20261109/` | same 3 files | — |
+| Bronze (pre-filter) | `prospecting-data` | `bronze/ko/ar/andina/dataplor/20261109/distance/` (`clients_bottler/` in client mode) | `dataplor_distance_ar_andina_20261109.parquet` + sidecars + `…_custom_bcat.xlsx` (KEEP / DISCARD of business_category) | `dwh.path_template` |
+| Bronze copy beside the raw | `dataplorraw` | `dataplor_raw_parquet/2026-10-15_ar.csv.parquet/distance/20261109/` | same 4 files | — |
 | Front result (input) | `prospection-datacleaning` | `andina_ARG_20261110/dataplor_cleaned/dataplor_cleaned_2.csv` + `json_config.json` | — | `dataplor_raw.front_container` |
 | Silver (cleaned) | `prospecting-data` | `silver/ko/ar/andina/dataplor/20261109/` | `pdv_trad_on_ar_andina_20261109.parquet`, `*_sin_franquicias.csv`, drop report, executive report HTML/PDF/Excel, sidecars | `dwh.path_template` |
 | Gold (executive Excel) | `prospecting-data` | `gold/ko/ar/andina/dataplor/20261109/` | `reporte_ejecutivo_*.xlsx` + metadata | `dwh.path_template` |
@@ -32,6 +32,7 @@ Every template below lives in `config.yaml`; never write a path by hand in code.
 | Priorización geo layers (input, shared) | `prospecting-data` | `bronze/providers/dataplor/sl/argentina/WorldPop_Overpass/` | roads, bus stops, WorldPop raster | read only (priorización repo) |
 | Gold delivery package (*today*) | `prospecting-data` | `gold/ko/ar/andina/prospecting-data/20261111/` | `andina_argentina_analisis_oportunidad_on_premise_202611.xlsx`, `prospecting_andina_argentina_202611.pptx` | `gold_package` |
 | — KO results | `prospecting-data` | `…/20261111/results_ko/` | `dataplor_on_premise_priority_andina_ar_202611_ko.csv`, `prospection_map_andina_ko.html` | `gold_package` |
+| Sales priority (*today*, optional) | `prospecting-data` | `gold/ko/ar/andina/prospecting-data/20261111/sales_priority/` | `sales_priority_andina_ar_20261111.csv`, `sales_priority_andina_ar_20261111_model_summary.txt`, model PNGs + sidecars | `sales_priority.folder` (below `datamatch.prospects_template`) |
 | — BOTTLER results | `prospecting-data` | `…/20261111/results_bottler/` | `dataplor_on_premise_priority_andina_ar_202611_bottler.csv`, `prospection_map_andina_bottler.html` | `gold_package` |
 | Lineage (local) | — | `data/runs/<thread>/dataplor_pipeline_metadata.json` | whole-run lineage | — |
 

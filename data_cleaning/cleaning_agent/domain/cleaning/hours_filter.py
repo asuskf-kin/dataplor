@@ -10,6 +10,32 @@ DAY_COLS = [
     "sunday_hours",
 ]
 BAD_HOURS = {"Not available", "", "nan", "00:00-00:00"}
+NO_HOURS = "Not available"
+
+
+def with_day_hours(df: pl.DataFrame) -> pl.DataFrame:
+    """``{day}_hours`` built from ``{day}_open`` / ``{day}_close`` when only those come.
+
+    Most Dataplor exports bring one text per day ("18:00-23:00"); the Chile one
+    (2026-12-04) splits it into open and close, and priorización and the deck need the
+    ``_hours`` form. A day with no open or close becomes "Not available", as Dataplor
+    writes it. An export that already has ``{day}_hours`` is left as it is.
+    """
+    built = []
+    for column in DAY_COLS:
+        day = column.removesuffix("_hours")
+        opens, closes = f"{day}_open", f"{day}_close"
+        if column in df.columns or opens not in df.columns or closes not in df.columns:
+            continue
+        o = pl.col(opens).cast(pl.Utf8).str.strip_chars()
+        c = pl.col(closes).cast(pl.Utf8).str.strip_chars()
+        built.append(
+            pl.when(o.is_null() | c.is_null() | (o == "") | (c == ""))
+            .then(pl.lit(NO_HOURS))
+            .otherwise(pl.concat_str([o, c], separator="-"))
+            .alias(column)
+        )
+    return df.with_columns(built) if built else df
 
 
 def parse_hours_duration(h_str):

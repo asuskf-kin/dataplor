@@ -13,6 +13,7 @@ the deck. Files, maps and slides are written by the adapters.
 """
 
 import re
+from collections.abc import Collection
 from typing import Any
 
 import numpy as np
@@ -249,9 +250,22 @@ def with_poi_ref(prospects: pl.DataFrame) -> pl.DataFrame:
     )
 
 
-def ko_columns(has_region: bool) -> list[str]:
-    """KO order; region right after area when the territory names its regions."""
-    cols = list(KO_COLUMNS)
+# Dataplor fields not every export brings: the Chile one (2026-12-04) has no
+# channel_cat, and with on + off premise it cannot be filled without guessing
+OPTIONAL_KO = ("channel_cat",)
+
+
+def ko_columns(has_region: bool, available: Collection[str] | None = None) -> list[str]:
+    """KO order; region right after area when the territory names its regions.
+
+    ``available`` (the prospects' columns) leaves out an optional field the Dataplor
+    did not bring; every other KO column is still required.
+    """
+    cols = [
+        c
+        for c in KO_COLUMNS
+        if available is None or c not in OPTIONAL_KO or c in available
+    ]
     if has_region:
         cols.insert(cols.index("area") + 1, REGION)
     return cols

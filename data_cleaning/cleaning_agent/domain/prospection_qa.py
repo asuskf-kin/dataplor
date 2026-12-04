@@ -54,13 +54,15 @@ CLIENT_CATEGORY_COLUMNS = (
 MatchReason = Literal["both_strong", "proximity_dominant", "name_dominant"]
 Confidence = Literal["High", "Medium", "Low"]
 
+# Prospecto en una categoría que el QA marcó como sin venta de bebidas
+NON_BEVERAGE_SUGGESTION = "no_beverage_category"
 # Prioridad de ``excluding_suggestion`` cuando aplica más de una (la skill)
 SUGGESTIONS = (
     "false_negative_both_strong",
     "false_negative_proximity",
     "false_negative_name_similarity",
     "false_negative_category",
-    "no_beverage_category",
+    NON_BEVERAGE_SUGGESTION,
 )
 REASON_SUGGESTION: dict[str, str] = {
     "both_strong": "false_negative_both_strong",
@@ -262,7 +264,7 @@ def excluding_suggestion(
     if target and target[0] in client_categories and target[1] in ("High", "Medium"):
         return "false_negative_category"
     if (category or "") in non_beverage:
-        return "no_beverage_category"
+        return NON_BEVERAGE_SUGGESTION
     return ""
 
 

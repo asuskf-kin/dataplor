@@ -426,7 +426,11 @@ def test_every_gold_package_sidecar_carries_the_vtm_section():
     from cleaning_agent.domain.registry import REGISTRY_FIELDS
 
     _, deps, view = _to_gold_package(FakeStorage())
-    gold = [m for m in deps.staging.metadata if m.get("analisis") == "paquete_gold_prospeccion"]
+    gold = [
+        m
+        for m in deps.staging.metadata
+        if m.get("analisis") == "paquete_gold_prospeccion"
+    ]
     # one per package file: xlsx + deck, KO csv + map, BOTTLER csv + map
     assert len(gold) == 6
     assert all(tuple(m["vtm"]) == REGISTRY_FIELDS for m in gold)
@@ -476,3 +480,46 @@ def test_without_datamatch_nor_client_base_the_run_ends_after_priorizacion():
     assert _after_upload_priorizacion(state) == "lineage"
     with pytest.raises(ValueError, match="no client base"):
         gold_request(deps, state, Path("g"))
+
+
+def test_priorizacion_prefers_the_bottlers_own_config():
+    from cleaning_agent.application.graph.priorizacion_nodes import _guess_config
+
+    deps, *_ = make_deps()
+    configs = ["chile_andina.yaml", "chile_embonor.yaml", "mexico_cdf.yaml"]
+
+    assert _guess_config(deps, configs, "cl", "embonor") == "chile_embonor.yaml"
+    # A bottler with no YAML of its own falls back to one of its country
+    assert _guess_config(deps, configs, "cl", "otro") == "chile_andina.yaml"
+
+
+def test_package_reads_the_bottlers_own_client_columns():
+    from cleaning_agent.application.graph.gold_nodes import client_columns_for
+
+    deps, *_ = make_deps()
+    deps = dataclasses.replace(
+        deps,
+        gold_client_columns_by_bottler={
+            "cl_embonor": {
+                "id": "Clientes - Cliente ID",
+                "reference": ["Planta - Planta"],
+            }
+        },
+    )
+
+    own = client_columns_for(deps, "cl", "Embonor")
+    assert own.id == "Clientes - Cliente ID" and own.reference == ["Planta - Planta"]
+    # Keys it does not set keep the defaults; other bottlers keep pos_*
+    assert own.latitude == "pos_latitude"
+    assert client_columns_for(deps, "ar", "andina").id == "pos_id"
+
+
+def test_ko_leaves_out_channel_cat_only_when_the_dataplor_has_none():
+    from cleaning_agent.domain.gold_package import KO_COLUMNS, ko_columns
+
+    without = [c for c in KO_COLUMNS if c != "channel_cat"]
+
+    assert "channel_cat" not in ko_columns(False, without)
+    assert "channel_cat" in ko_columns(False, list(KO_COLUMNS))
+    # A required column is never dropped: the select still fails loudly without it
+    assert "prioridad" in ko_columns(False, ["poi_ref"])

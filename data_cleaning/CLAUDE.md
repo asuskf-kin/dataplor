@@ -4,7 +4,8 @@ Agentic flow with human-in-the-loop: LangGraph + Pydantic, clean/hexagonal archi
 Claude Code is the harness (skill `/limpiar-dataplor`); there are no Claude API calls in the code.
 One cycle: intake → bronze → Front → cleaning (modules 1-7, 7 = Airbnb, always) → franchises → silver → client
 validation (mandatory, with the bottler's territory GeoJSON) → Datamatch loop → gold prospects → priorización →
-gold delivery package (KO / BOTTLER, Excel, maps, deck, registro de prospección) → lineage.
+gold delivery package (KO / BOTTLER, Excel, maps, deck, registro de prospección) → sales priority (optional,
+scoring repo run as it is, every input file required) → lineage.
 State between sessions: `data/runs/<thread>/PROGRESS.md` (where a run stands), `DECISIONS.md` (why), memory not needed.
 
 Docs: `docs/runbook.md` (operator), `docs/spec.md` (rules), `docs/dwh-paths.md` (every path),
@@ -14,19 +15,22 @@ Docs: `docs/runbook.md` (operator), `docs/spec.md` (rules), `docs/dwh-paths.md` 
 
 - With a human deciding: skill `/limpiar-dataplor`. First questions, in order: país ISO 2, bottler,
   tradicional/moderno, off/on premise/ambos, Dataplor raw path; then "¿Va a limpiar el Dataplor?".
-- CLI: `uv run python -m cleaning_agent start|resume|status|redo|interactive|graph|maps|sidecars|clean-clients` (JSON on stdout, logs on stderr).
+- Prospección de potencial de ventas sola (repo de scoring, su `main.py`): skill `/correr-prospeccion`.
+- CLI: `uv run python -m cleaning_agent start|resume|status|redo|interactive|graph|maps|sidecars|clean-clients|scoring-inputs` (JSON on stdout, logs on stderr).
   `maps --thread <id> --gold-dir <package folder>` rebuilds only the two maps of a finished run (CSV/Excel/deck untouched).
   `sidecars --thread <id> --gold-dir <package folder> [--clientes-crudos <dwh path>]` rewrites only the gold
   `_metadata.json`/`_qa.html` (QA, `vtm`, `etapa_linaje`); for packages built before 2026-11-23, whose sidecars
   were overwritten with lineage only. Data files keep their bytes; replacing sidecars in Azure needs the user's OK.
   `clean-clients --src <csv> --country ar --bottler andina [--canal todos]` validates the client base (step 1 bottler, docs/spec.md §4.3).
+  `scoring-inputs --pais <pais> --ventas … --clientes … --datamatch … --dataplor … --altscore …` writes `*_prepared.*`
+  beside the files pasted in the scoring repo's `input_data/` and prints the `config.py` lines for its `main.py`.
 
 ## Verify (definition of done)
 
 ```bash
 uv run pytest -q
 uvx ruff check cleaning_agent tests
-uv run --with mypy --with pandas-stubs --with pyarrow-stubs --with types-PyYAML --with types-openpyxl mypy cleaning_agent/application cleaning_agent/adapters cleaning_agent/domain/models.py cleaning_agent/domain/lineage.py cleaning_agent/domain/qa.py cleaning_agent/domain/warehouse.py cleaning_agent/domain/patterns_policy.py cleaning_agent/domain/storage_errors.py cleaning_agent/domain/franchises.py cleaning_agent/domain/datamatch_steps.py cleaning_agent/domain/datamatch_thresholds.py cleaning_agent/domain/priorizacion.py cleaning_agent/domain/gold_package.py cleaning_agent/domain/clients_bottler.py cleaning_agent/domain/dwh_paths.py cleaning_agent/domain/prospection_qa.py cleaning_agent/domain/upstream.py cleaning_agent/domain/registry.py cleaning_agent/domain/cleaning/lodging_filter.py cleaning_agent/entrypoints cleaning_agent/wiring.py cleaning_agent/observability.py cleaning_agent/settings.py --ignore-missing-imports --strict --follow-imports=silent
+uv run --with mypy --with pandas-stubs --with pyarrow-stubs --with types-PyYAML --with types-openpyxl mypy cleaning_agent/application cleaning_agent/adapters cleaning_agent/domain/models.py cleaning_agent/domain/lineage.py cleaning_agent/domain/qa.py cleaning_agent/domain/warehouse.py cleaning_agent/domain/patterns_policy.py cleaning_agent/domain/storage_errors.py cleaning_agent/domain/franchises.py cleaning_agent/domain/datamatch_steps.py cleaning_agent/domain/front_datamatch.py cleaning_agent/domain/datamatch_thresholds.py cleaning_agent/domain/priorizacion.py cleaning_agent/domain/sales_priority.py cleaning_agent/domain/gold_package.py cleaning_agent/domain/clients_bottler.py cleaning_agent/domain/dwh_paths.py cleaning_agent/domain/prospection_qa.py cleaning_agent/domain/upstream.py cleaning_agent/domain/registry.py cleaning_agent/domain/cleaning/lodging_filter.py cleaning_agent/entrypoints cleaning_agent/wiring.py cleaning_agent/observability.py cleaning_agent/settings.py --ignore-missing-imports --strict --follow-imports=silent
 ```
 
 ## Layers (dependencies point inwards)

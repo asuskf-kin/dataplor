@@ -38,6 +38,7 @@ from cleaning_agent.application.graph import gold_nodes as gold
 from cleaning_agent.application.graph import nodes
 from cleaning_agent.application.graph import priorizacion_nodes as prioritization
 from cleaning_agent.application.graph import prospection_qa_nodes as pqa
+from cleaning_agent.application.graph import sales_priority_nodes as sales
 from cleaning_agent.application.graph import warehouse_nodes as warehouse
 from cleaning_agent.application.graph.nodes import Dependencies
 from cleaning_agent.application.graph.progress import tracked
@@ -221,6 +222,26 @@ def _after_upload_priorizacion(state: CleaningState) -> str:
     return route
 
 
+def _after_sales_priority_answer(max_attempts: int) -> Callable[[CleaningState], str]:
+    def route(state: CleaningState) -> str:
+        if state.get("errors"):
+            return _retry_or_give_up(state, max_attempts)
+        return sales.after_ask_sales_priority(state)
+
+    return route
+
+
+def _after_run_sales_priority(max_attempts: int) -> Callable[[CleaningState], str]:
+    def route(state: CleaningState) -> str:
+        if state.get("status") == "failed":
+            return "failed"
+        if state.get("errors"):
+            return _retry_or_give_up(state, max_attempts)
+        return "continue"
+
+    return route
+
+
 def _after_prepare_prospection_qa(state: CleaningState) -> str:
     info = state.get("prospection_qa") or {}
     return "skip" if info.get("skipped") else "review"
@@ -301,6 +322,15 @@ def build_graph(deps: Dependencies) -> CleaningGraph:
     _add(g, "upload_gold_package", warehouse.make_upload_layer(deps, Layer.GOLD))
     _add(g, "build_lineage", delivery.make_build_lineage(deps))
     _add(g, "give_up", give_up)
+    # Sales priority closes the flow when its repo adapter is wired (user, 2026-12-03)
+    last = "build_lineage"
+    if deps.sales_priority is not None:
+        last = "ask_sales_priority"
+        _add(g, "ask_sales_priority", sales.make_ask_sales_priority(deps))
+        _add(g, "run_sales_priority", sales.make_run_sales_priority(deps))
+        _add(g, "stage_sales_priority", sales.make_stage_sales_priority(deps))
+        _add(g, "confirm_sales_priority", warehouse.make_confirm_layer(deps, Layer.GOLD))
+        _add(g, "upload_sales_priority", warehouse.make_upload_layer(deps, Layer.GOLD))
 
     g.add_edge(START, "start")
     g.add_edge("start", "intake")
@@ -609,7 +639,7 @@ def build_graph(deps: Dependencies) -> CleaningGraph:
         _after_priorizacion_answer(deps.max_attempts),
         {
             "run": "run_priorizacion",
-            "skip": "build_lineage",
+            "skip": last,
             "ask_again": "ask_priorizacion",
             "give_up": "give_up",
         },
@@ -639,7 +669,7 @@ def build_graph(deps: Dependencies) -> CleaningGraph:
         _after_upload_priorizacion,
         {
             "continue": "stage_gold_package",
-            "lineage": "build_lineage",
+            "lineage": last,
             "ask_again": "confirm_priorizacion",
             "failed": END,
         },
@@ -662,13 +692,63 @@ def build_graph(deps: Dependencies) -> CleaningGraph:
     )
     g.add_conditional_edges(
         "upload_gold_package",
-        _after_layer_upload_to("build_lineage"),
+        _after_layer_upload_to(last),
         {
-            "continue": "build_lineage",
+            "continue": last,
             "ask_again": "confirm_gold_package",
             "failed": END,
         },
     )
+    if deps.sales_priority is not None:
+        _add_sales_priority_edges(g, deps)
     g.add_edge("build_lineage", END)
     g.add_edge("give_up", END)
     return g
+
+
+def _add_sales_priority_edges(g: CleaningGraph, deps: Dependencies) -> None:
+    g.add_conditional_edges(
+        "ask_sales_priority",
+        _after_sales_priority_answer(deps.max_attempts),
+        {
+            "run": "run_sales_priority",
+            "skip": "build_lineage",
+            "ask_again": "ask_sales_priority",
+            "give_up": "give_up",
+        },
+    )
+    # A file without a column the repo reads goes back to the question
+    g.add_conditional_edges(
+        "run_sales_priority",
+        _after_run_sales_priority(deps.max_attempts),
+        {
+            "continue": "stage_sales_priority",
+            "ask_again": "ask_sales_priority",
+            "give_up": "give_up",
+            "failed": END,
+        },
+    )
+    g.add_conditional_edges(
+        "stage_sales_priority",
+        _after_step,
+        {"continue": "confirm_sales_priority", "failed": END},
+    )
+    g.add_conditional_edges(
+        "confirm_sales_priority",
+        _after_layer_answer_to("upload", deps.max_attempts),
+        {
+            "upload": "upload_sales_priority",
+            "stop": END,
+            "ask_again": "confirm_sales_priority",
+            "give_up": "give_up",
+        },
+    )
+    g.add_conditional_edges(
+        "upload_sales_priority",
+        _after_layer_upload_to("build_lineage"),
+        {
+            "continue": "build_lineage",
+            "ask_again": "confirm_sales_priority",
+            "failed": END,
+        },
+    )

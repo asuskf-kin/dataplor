@@ -225,7 +225,7 @@ class FileGoldPackage:
             prospects.select(bottler_columns(scored.columns, ref_cols, has_region)),
             bottler_csv,
         )
-        write_csv(prospects.select(ko_columns(has_region)), ko_csv)
+        write_csv(prospects.select(ko_columns(has_region, prospects.columns)), ko_csv)
         # The whole priorización, every column (user, 2026-11-23: "me falta un csv con
         # las priorizaciones completas, no hablo de bottler ni de KO"). Names and
         # coordinates: package root only, never results_ko
