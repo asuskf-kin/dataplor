@@ -258,8 +258,8 @@ def test_only_negative_sales_are_cut():
 def _front() -> pl.LazyFrame:
     return pl.LazyFrame(
         {
-            "id.c": ["000000011", "000000022", "000000033", "000000044"],
-            "id.o": ["d1", "d2", None, "d1"],
+            "id.o": ["000000011", "000000022", "000000033", "000000044"],
+            "id.c": ["d1", "d2", None, "d1"],
             "total_score": ["0.9", "0.5", "0.95", "0.7"],
         }
     )
@@ -442,7 +442,7 @@ def test_datamatch_and_dataplor_formats_are_detected():
     assert datamatch_format(["dataplor_id", "pos_id", "match_no_match"]) is (
         DatamatchFormat.FINAL
     )
-    assert datamatch_format(["id.c", "id.o"]) is None
+    assert datamatch_format(["id.o", "id.c"]) is None
     assert dataplor_format(["dataplor_id", "name"]) is None
 
 

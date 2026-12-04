@@ -1,5 +1,37 @@
 # Decisions
 
+## 2026-12-04: Datamatch del Front sobre silver, nombre comercial, pesos 0.6/0.4 y umbral 0.7
+
+- Qué: el runbook y la skill describen cómo armar el Datamatch en el Front para que cualquier persona lo
+  repita: Dataplor de silver en el bloque `client` (`.c`), base de clientes en `options` (`.o`), nombre
+  comercial del cliente, pesos 0.6/0.4/0/0 y `umbral: 0.7` en la respuesta del paso. Los prospectos siguen
+  saliendo de silver menos los puntos con match (`id.o` y score > umbral). Si se salta la limpieza del
+  Front, el paso del Front se responde con el bronze.
+- Por qué: la persona: "debí usar ese [silver] para el front y usa el umbral de 0.7 también para
+  filtrar. Actualiza tus docs para que el proceso se repita en cualquier pc". El config sigue en 0.5 para
+  otras ponderaciones.
+
+## 2026-12-04: En el Datamatch del Front, .c = Dataplor y .o = clientes del bottler
+
+- Qué: el agente lee el resultado del Front con `.c` = posibles prospectos (Dataplor, bloque `client` del
+  JSON) y `.o` = clientes del bottler (bloque `options`). Antes asumía lo contrario. La orientación vive en
+  `domain/front_datamatch.py` (paso del ciclo, página de umbral, QA de prospección, sales priority) y en
+  `config.yaml` (`datamatch.step_columns`). Los ids numéricos que el Front escribe como `1234567.0` se
+  comparan sin el `.0`.
+- Por qué: la persona lo corrigió: "Las columnas que terminen en .c son los posibles prospectos, mientras
+  que los que terminan en .o son los datos de los clientes que ya tiene la embotelladora". Con la
+  orientación al revés, el paso 1 de cl/embonor no cruzaba ningún cliente.
+
+## 2026-12-04: cl/embonor, Datamatch con nombre Fantasía, pesos 0.6/0.4 y umbral 0.7
+
+- Qué: en la corrida `dataplor-20261202-144051-d733` el Datamatch usa el nombre comercial del cliente
+  (Fantasía, o Nombre si está vacío), pesos posición 0.6 / nombre 0.4 / dirección 0 / fonética 0, y el paso
+  de limpieza del ciclo se responde con `umbral: 0.7` (no el 0.5 de `datamatch.step_cleanup_threshold`,
+  que queda igual para los demás bottlers).
+- Por qué: con 0.6/0.4 un par sin parecido de nombre llega a 0.6 solo por cercanía. Sobre bronze, > 0.5
+  marcaba 22.581 clientes con ~32% de evidencia de nombre; > 0.7 marca 7.628 con ~90% y captura ~94% de los
+  pares con nombre parecido. La persona eligió "Umbral 0.7".
+
 ## 2026-12-03: Bronze genera el Excel custom_bcat (KEEP / DISCARD)
 
 - Qué: junto al parquet de bronze sale `<nombre>_custom_bcat.xlsx` con el formato del archivo que el equipo

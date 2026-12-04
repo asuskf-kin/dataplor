@@ -583,6 +583,7 @@ class FakeDatamatchSteps:
     prospects: list[tuple[str, list[str], str]] = field(default_factory=list)
     known_in_file: int | None = None
     false_negatives: dict[str, str] = field(default_factory=dict)
+    non_beverage: dict[str, str] = field(default_factory=dict)
 
     def build_prospects(
         self,
@@ -591,11 +592,15 @@ class FakeDatamatchSteps:
         target: Path,
         excluded_states: list[str] | None = None,
         false_negatives: Mapping[str, str] | None = None,
+        non_beverage: Mapping[str, str] | None = None,
     ) -> ProspectsResult:
         self.prospects.append((cleaned_file, match_files, str(target)))
         self.false_negatives = dict(false_negatives or {})
+        self.non_beverage = dict(non_beverage or {})
         known = 10 * len(match_files)
-        removed = len(self.false_negatives)
+        # One prospect per non-beverage category leaves (dataplor id -> category)
+        removed_nb = {f"dp-{c}": c for c in self.non_beverage}
+        removed = len(self.false_negatives) + len(removed_nb)
         # One rented flat removed, with its CSV next to the prospects (uploaded after
         # them: priorización must still read the prospects)
         lodging = target.with_name(f"{target.stem}{LODGING_FILE_SUFFIX}.csv")
@@ -606,6 +611,7 @@ class FakeDatamatchSteps:
             rows_in=100,
             rows_out=100 - known - 1 - removed,
             false_negatives=self.false_negatives,
+            non_beverage=removed_nb,
             lodging_rentals={"dp-depto": "depto"},
             lodging_file=str(lodging),
         )

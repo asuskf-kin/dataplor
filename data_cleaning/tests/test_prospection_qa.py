@@ -127,7 +127,7 @@ def qa_files(tmp_path: Path) -> dict[str, Any]:
     )
     # dp4 was matched in a Datamatch step
     (tmp_path / "paso1").mkdir()
-    write_csv(pl.DataFrame({"id.c": ["c9"], "id.o": ["dp4"], "total_score": ["0.9"]}), tmp_path / "paso1/m.csv")
+    write_csv(pl.DataFrame({"id.o": ["c9"], "id.c": ["dp4"], "total_score": ["0.9"]}), tmp_path / "paso1/m.csv")
     write_csv(
         pl.DataFrame(
             {

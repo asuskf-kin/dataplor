@@ -16,6 +16,8 @@ import polars as pl
 from numpy.typing import NDArray
 from scipy.spatial import cKDTree
 
+from cleaning_agent.domain.front_datamatch import CLIENT_ID, PROSPECT_ID, front_id
+
 # Prediction columns its merge step (8_merge_priority.py) adds to the priority file
 PREDICTION_COLUMNS = (
     "predicted_grade",
@@ -253,9 +255,9 @@ def prepare_sales(frame: pl.LazyFrame, fmt: SalesFormat) -> pl.LazyFrame:
 
 MATCH, NO_MATCH = "match", "no_match"
 DATAMATCH_COLUMNS = ("dataplor_id", "pos_id", "match_no_match")
-# Datamatch as the Front leaves it: one row per client (.c) with its best Dataplor
-# candidate (.o); id.o is empty when there was none
-FRONT_DATAMATCH = ("id.c", "id.o", "total_score")
+# Datamatch as the Front leaves it: Dataplor side ".c", client side ".o"
+# (front_datamatch.py); the id of a side is empty when there was no candidate
+FRONT_DATAMATCH = (PROSPECT_ID, CLIENT_ID, "total_score")
 # Cleaned Dataplor (silver) -> the names the repo reads
 DATAPLOR_RENAMES = {
     "name": "dataplor_name",
@@ -332,8 +334,8 @@ def front_matches(front: pl.LazyFrame, threshold: float) -> pl.LazyFrame:
     matched keeps the best scored one: the repo trains one row per point."""
     return (
         front.select(
-            pl.col("id.o").cast(pl.Utf8).str.strip_chars().alias("dataplor_id"),
-            _pos_id_of("id.c").alias("pos_id"),
+            front_id(PROSPECT_ID).alias("dataplor_id"),
+            _pos_id_of(CLIENT_ID).alias("pos_id"),
             pl.col("total_score").cast(pl.Float64, strict=False).alias("score"),
         )
         .filter(

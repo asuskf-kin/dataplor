@@ -20,6 +20,7 @@ from cleaning_agent.adapters.datamatch_steps import (
 from cleaning_agent.domain.datamatch_steps import (
     KNOWN_CLIENT_REASON,
     LODGING_REASON,
+    NON_BEVERAGE_REASON,
     lodging_rentals,
     lodging_term,
     match_distance_m,
@@ -38,14 +39,14 @@ BRAND = KinBrand(BUNDLED_ASSETS_DIR)
 # Synthetic data only: fake ids and names
 DATAMATCH = pl.DataFrame(
     {
-        "id.c": ["c1", "c2", "c3", "c4"],
-        "name.c": [
+        "id.o": ["c1", "c2", "c3", "c4"],
+        "name.o": [
             "Tienda Ficticia 1",
             "Tienda Ficticia 2",
             "Tienda Ficticia 3",
             "Tienda Ficticia 4",
         ],
-        "id.o": ["d1", None, "d3", "d4"],
+        "id.c": ["d1", None, "d3", "d4"],
         "total_score": ["0.71", None, "0.50", "0.56"],
     }
 )
@@ -66,8 +67,8 @@ CLIENTS = pl.DataFrame(
 def test_only_scores_strictly_above_the_threshold_are_matches():
     matched = matched_rows(DATAMATCH, "total_score", 0.5)
 
-    assert matched["id.c"].to_list() == ["c1", "c4"]  # 0.50 is not "mayor 0.5"
-    kept = remaining_clients(CLIENTS, "pos_id", matched["id.c"])
+    assert matched["id.o"].to_list() == ["c1", "c4"]  # 0.50 is not "mayor 0.5"
+    kept = remaining_clients(CLIENTS, "pos_id", matched["id.o"])
     assert kept["pos_id"].to_list() == ["c2", "c3"]
     summary = step_summary(CLIENTS.height, matched, kept.height, "total_score", 0.5)
     assert summary["cuadra"] and summary["pct_encontrado"] == 50.0
@@ -93,7 +94,7 @@ def step_inputs(tmp_path: Path) -> DatamatchInputs:
     (tmp_path / "paso1.json").write_text(
         json.dumps(
             {
-                "client": {"columns": {"id": "pos_id"}},
+                "options": {"columns": {"id": "pos_id"}},
                 "parameters": {"threshold": 0.54},
                 "slack": {"person_in_charge": "Persona Ficticia"},
             }
@@ -152,13 +153,32 @@ def test_adapter_writes_reduced_base_matches_json_and_branded_excel(
     assert any(str(f).endswith(yellow) for f in fills)
 
 
+def test_numeric_client_ids_written_as_floats_by_the_front_still_match(
+    tmp_path: Path, step_inputs: DatamatchInputs
+):
+    """The Front writes a numeric client id as "101.0"; the base keeps "101"."""
+    pl.DataFrame(
+        {"id.o": ["101.0", "102.0"], "id.c": ["d1", "d2"], "total_score": ["0.9", "0.2"]}
+    ).write_csv(tmp_path / "final_output.csv")
+    pl.DataFrame({"pos_id": ["101", "102", "103"]}).write_csv(tmp_path / "clientes.csv")
+    out = tmp_path / "paso1"
+
+    result = FileDatamatchSteps(tmp_path, BRAND).run(
+        step_inputs, out, tmp_path, "paso1", 0.5, [], "cid-1"
+    )
+
+    kept = pl.read_csv(out / "clients_bottler_andina_paso1.csv", infer_schema=False)
+    assert kept["pos_id"].to_list() == ["102", "103"]
+    assert result.summary["clientes_con_match"] == 1
+
+
 def test_rows_in_base_drops_clients_of_an_older_base():
     base = CLIENTS.filter(pl.col("pos_id") != "c4")
 
-    kept, outside = rows_in_base(DATAMATCH, "id.c", base, "pos_id")
+    kept, outside = rows_in_base(DATAMATCH, "id.o", base, "pos_id")
 
-    assert kept["id.c"].to_list() == ["c1", "c2", "c3"] and outside == 1
-    kept, outside = rows_in_base(DATAMATCH, "id.c", CLIENTS, "pos_id")
+    assert kept["id.o"].to_list() == ["c1", "c2", "c3"] and outside == 1
+    kept, outside = rows_in_base(DATAMATCH, "id.o", CLIENTS, "pos_id")
     assert kept.height == DATAMATCH.height and outside == 0
 
 
@@ -199,7 +219,7 @@ def test_second_step_rewrites_one_cycle_report_with_both_steps(
     first = steps.run(step_inputs, root / "paso1", root, "paso1", 0.5, [], "cid-1")
     # Step 2 runs on the reduced base, with a Datamatch result that finds c3
     pl.DataFrame(
-        {"id.c": ["c2", "c3"], "id.o": [None, "d9"], "total_score": [None, "0.8"]}
+        {"id.o": ["c2", "c3"], "id.c": [None, "d9"], "total_score": [None, "0.8"]}
     ).write_csv(tmp_path / "final_output_2.csv")
     second_inputs = step_inputs.model_copy(
         update={
@@ -238,10 +258,10 @@ def test_prospects_drop_the_dataplor_points_already_matched(tmp_path: Path):
         {"dataplor_id": ["d1", "d2", "d3", "d4"], "name": ["a", "b", "c", "d"]}
     )
     cleaned.write_csv(tmp_path / "cleaned.csv")
-    pl.DataFrame({"id.c": ["c1", "c4"], "id.o": ["d1", "d4"]}).write_csv(
+    pl.DataFrame({"id.o": ["c1", "c4"], "id.c": ["d1", "d4"]}).write_csv(
         tmp_path / "m1.csv"
     )
-    pl.DataFrame({"id.c": ["c3"], "id.o": ["d3"]}).write_csv(tmp_path / "m2.csv")
+    pl.DataFrame({"id.o": ["c3"], "id.c": ["d3"]}).write_csv(tmp_path / "m2.csv")
 
     result = FileDatamatchSteps(tmp_path, BRAND).build_prospects(
         "cleaned.csv", ["m1.csv", "m2.csv"], tmp_path / "gold/prospects.csv"
@@ -264,11 +284,20 @@ def test_prospects_drop_the_dataplor_points_already_matched(tmp_path: Path):
     assert qa["qa_ok"] and qa["eliminadas_por_motivo"] == {KNOWN_CLIENT_REASON: 3}
 
 
-def test_prospects_qa_fails_when_a_matched_point_is_missing_from_the_file():
+def test_prospects_qa_alerts_when_some_matched_points_left_in_the_cleaning():
+    # Datamatch over bronze (2026-12-04): one matched point was already cleaned out
     qa = prospects_qa(rows_in=4, known_ids=3, known_in_file=2, rows_out=2)
 
-    assert not qa["qa_ok"]
+    assert qa["qa_ok"]
     assert [c["ok"] for c in qa["checks"]] == [True, False, True]
+    assert "1 ya habían salido en la limpieza" in qa["checks"][1]["detail"]
+
+
+def test_prospects_qa_fails_when_no_matched_id_is_in_the_file():
+    # Ids that do not line up at all (e.g. "1234567.0" vs "1234567") still block
+    qa = prospects_qa(rows_in=4, known_ids=3, known_in_file=0, rows_out=4)
+
+    assert not qa["qa_ok"]
 
 
 def test_step_csvs_open_aligned_in_excel(tmp_path: Path, step_inputs: DatamatchInputs):
@@ -293,10 +322,10 @@ def test_step_qa_html_has_quality_and_no_client_data(
     tmp_path: Path, step_inputs: DatamatchInputs
 ):
     DATAMATCH.with_columns(
-        pl.Series("latitude.c", ["-31.40000", "-31.4", "-31.4", "-31.40000"]),
-        pl.Series("longitude.c", ["-64.2", "-64.2", "-64.2", "-64.2"]),
-        pl.Series("latitude.o", ["-31.40018", "-31.4", "-31.4", "-31.40500"]),
+        pl.Series("latitude.o", ["-31.40000", "-31.4", "-31.4", "-31.40000"]),
         pl.Series("longitude.o", ["-64.2", "-64.2", "-64.2", "-64.2"]),
+        pl.Series("latitude.c", ["-31.40018", "-31.4", "-31.4", "-31.40500"]),
+        pl.Series("longitude.c", ["-64.2", "-64.2", "-64.2", "-64.2"]),
         pl.Series("name_score", ["0.9", "0", "0", "0.1"]),
         pl.Series("address_score", ["0.2", "0", "0", "0.3"]),
     ).write_csv(tmp_path / "final_output.csv")
@@ -317,35 +346,35 @@ def test_step_qa_html_has_quality_and_no_client_data(
 def test_match_quality_flags_a_dataplor_point_given_to_two_clients():
     matched = pl.DataFrame(
         {
-            "id.c": ["c1", "c2"],
-            "id.o": ["d1", "d1"],
+            "id.o": ["c1", "c2"],
+            "id.c": ["d1", "d1"],
             "total_score": ["0.7", "0.9"],
-            "latitude.c": ["0", "0"],
-            "longitude.c": ["0", "0"],
-            "latitude.o": ["0", "0.001"],
+            "latitude.o": ["0", "0"],
             "longitude.o": ["0", "0"],
+            "latitude.c": ["0", "0.001"],
+            "longitude.c": ["0", "0"],
         }
     )
     distance = match_distance_m(
-        matched, "latitude.c", "longitude.c", "latitude.o", "longitude.o"
+        matched, "latitude.o", "longitude.o", "latitude.c", "longitude.c"
     )
     assert distance is not None and round(distance[1]) == 111
-    quality = match_quality(matched, distance, "id.c", "id.o", "total_score", 0.5)
+    quality = match_quality(matched, distance, "id.o", "id.c", "total_score", 0.5)
     assert quality["dataplor_repetidos"] == 1 and not quality["qa_ok"]
-    assert match_distance_m(matched.drop("latitude.o"), "a", "b", "c", "d") is None
+    assert match_distance_m(matched.drop("latitude.c"), "a", "b", "c", "d") is None
 
 
 def _near_far_frame() -> pl.DataFrame:
     """c1 scores high far away; c2 scores low but sits 11 m away; c3 neither."""
     return pl.DataFrame(
         {
-            "id.c": ["c1", "c2", "c3"],
-            "id.o": ["d1", "d2", "d3"],
+            "id.o": ["c1", "c2", "c3"],
+            "id.c": ["d1", "d2", "d3"],
             "total_score": ["0.70", "0.30", "0.30"],
-            "latitude.c": ["0", "0", "0"],
-            "longitude.c": ["0", "0", "0"],
-            "latitude.o": ["0.001", "0.0001", "0.001"],
+            "latitude.o": ["0", "0", "0"],
             "longitude.o": ["0", "0", "0"],
+            "latitude.c": ["0.001", "0.0001", "0.001"],
+            "longitude.c": ["0", "0", "0"],
             "name_score": ["0.9", "0.1", "0.1"],
             "address_score": ["0.9", "0.1", "0.1"],
         }
@@ -354,10 +383,10 @@ def _near_far_frame() -> pl.DataFrame:
 
 def test_distance_rule_adds_close_clients_and_says_why():
     frame = _near_far_frame()
-    distance = match_distance_m(frame, "latitude.c", "longitude.c", "latitude.o", "longitude.o")
-    matched = matched_rows(frame, "total_score", 0.6, distance, 25, "id.o")
+    distance = match_distance_m(frame, "latitude.o", "longitude.o", "latitude.c", "longitude.c")
+    matched = matched_rows(frame, "total_score", 0.6, distance, 25, "id.c")
 
-    assert matched["id.c"].to_list() == ["c1", "c2"]
+    assert matched["id.o"].to_list() == ["c1", "c2"]
     assert matched["match_por"].to_list() == ["score", "distancia"]
     summary = step_summary(3, matched, 1, "total_score", 0.6, 25)
     assert summary["con_match_por_score"] == 1 and summary["con_match_por_distancia"] == 1
@@ -365,9 +394,9 @@ def test_distance_rule_adds_close_clients_and_says_why():
 
     quality = match_quality(
         matched,
-        match_distance_m(matched, "latitude.c", "longitude.c", "latitude.o", "longitude.o"),
-        "id.c",
+        match_distance_m(matched, "latitude.o", "longitude.o", "latitude.c", "longitude.c"),
         "id.o",
+        "id.c",
         "total_score",
         0.6,
         25,
@@ -382,7 +411,7 @@ def test_distance_rule_adds_close_clients_and_says_why():
 
 def test_without_the_rule_only_the_score_decides():
     matched = matched_rows(_near_far_frame(), "total_score", 0.6)
-    assert matched["id.c"].to_list() == ["c1"] and "match_por" not in matched.columns
+    assert matched["id.o"].to_list() == ["c1"] and "match_por" not in matched.columns
 
 
 def test_step_with_distance_rule_shows_it_in_the_reports(tmp_path: Path):
@@ -439,7 +468,7 @@ def test_distance_only_step_ignores_the_score_and_says_why(tmp_path: Path):
     assert result.summary["clientes_con_match"] == 1  # c1 scores 0.70 but is far
     assert result.summary["solo_distancia"] is True
     matches = pl.read_csv(out / "datamatch_matches_andina_paso2.csv", infer_schema=False, separator=",")
-    assert matches["id.c"].to_list() == ["c2"]
+    assert matches["id.o"].to_list() == ["c2"]
     assert matches["causa"].to_list() == ["candidato a 11 m (<= 25 m)"]
     qa = (out / "datamatch_andina_paso2_qa.html").read_text(encoding="utf-8")
     assert "el total_score no decide" in qa
@@ -544,7 +573,7 @@ def test_prospects_keep_the_step_that_found_each_known_point(tmp_path: Path):
     pl.DataFrame({"dataplor_id": ["d1", "d2", "d3"]}).write_csv(tmp_path / "cleaned.csv")
     for paso, ids in (("paso1", ["d1"]), ("paso2", ["d1", "d3"])):
         (tmp_path / paso).mkdir()
-        pl.DataFrame({"id.c": ["c"] * len(ids), "id.o": ids}).write_csv(
+        pl.DataFrame({"id.o": ["c"] * len(ids), "id.c": ids}).write_csv(
             tmp_path / paso / "m.csv"
         )
 
@@ -575,7 +604,7 @@ def test_prospects_drop_the_provinces_out_of_territory(tmp_path: Path):
     ).write_csv(tmp_path / "cleaned.csv")
     (tmp_path / "paso1").mkdir()
     # d1 is a client and also in Buenos Aires: it counts once, as a client
-    pl.DataFrame({"id.c": ["c1"], "id.o": ["d1"]}).write_csv(tmp_path / "paso1/m.csv")
+    pl.DataFrame({"id.o": ["c1"], "id.c": ["d1"]}).write_csv(tmp_path / "paso1/m.csv")
 
     result = FileDatamatchSteps(tmp_path, BRAND).build_prospects(
         "cleaned.csv", ["paso1/m.csv"], tmp_path / "p.csv", ["Buenos Aires"]
@@ -631,7 +660,7 @@ def test_prospects_drop_rentals_after_the_known_clients(tmp_path: Path):
             "sub_category": ["lodging", "diner", "lodging"],
         }
     ).write_csv(tmp_path / "cleaned.csv")
-    pl.DataFrame({"id.c": ["c1"], "id.o": ["d1"]}).write_csv(tmp_path / "m1.csv")
+    pl.DataFrame({"id.o": ["c1"], "id.c": ["d1"]}).write_csv(tmp_path / "m1.csv")
 
     result = FileDatamatchSteps(tmp_path, BRAND).build_prospects(
         "cleaned.csv", ["m1.csv"], tmp_path / "gold/prospects.csv"
@@ -657,6 +686,51 @@ def test_prospects_drop_rentals_after_the_known_clients(tmp_path: Path):
     )
     assert qa["qa_ok"]
     assert qa["eliminadas_por_motivo"] == {KNOWN_CLIENT_REASON: 1, LODGING_REASON: 1}
+
+
+def test_prospects_drop_non_beverage_categories_on_request(tmp_path: Path):
+    pl.DataFrame(
+        {
+            "dataplor_id": ["d1", "d2", "d3", "d4"],
+            "name": ["Bar Uno", "Ferreteria Dos", "Cabana Tres", "Ferreteria Cuatro"],
+            "business_category": ["bar", "hardware_store", "cottage", "hardware_store"],
+        }
+    ).write_csv(tmp_path / "cleaned.csv")
+    # d4 is a known client: it leaves as a client, not as a hardware store
+    pl.DataFrame({"id.o": ["c1"], "id.c": ["d4"]}).write_csv(tmp_path / "m1.csv")
+
+    result = FileDatamatchSteps(tmp_path, BRAND).build_prospects(
+        "cleaned.csv",
+        ["m1.csv"],
+        tmp_path / "gold/prospects.csv",
+        non_beverage={"hardware_store": "ferretería", "cottage": "arriendo"},
+    )
+
+    assert result.non_beverage == {"d2": "hardware_store", "d3": "cottage"}
+    kept = pl.read_csv(result.file, infer_schema=False)
+    assert kept["dataplor_id"].to_list() == ["d1"]
+    qa = prospects_qa(
+        result.rows_in,
+        result.known_ids,
+        result.known_in_file,
+        result.rows_out,
+        non_beverage=len(result.non_beverage),
+    )
+    assert qa["qa_ok"]
+    assert qa["eliminadas_por_motivo"] == {KNOWN_CLIENT_REASON: 1, NON_BEVERAGE_REASON: 2}
+
+
+def test_prospects_keep_non_beverage_categories_by_default(tmp_path: Path):
+    pl.DataFrame(
+        {"dataplor_id": ["d1", "d2"], "business_category": ["bar", "hardware_store"]}
+    ).write_csv(tmp_path / "cleaned.csv")
+    pl.DataFrame({"id.o": [None], "id.c": ["dx"]}).write_csv(tmp_path / "m1.csv")
+
+    result = FileDatamatchSteps(tmp_path, BRAND).build_prospects(
+        "cleaned.csv", ["m1.csv"], tmp_path / "gold/prospects.csv"
+    )
+
+    assert result.non_beverage == {} and result.rows_out == 2
 
 
 def test_cycle_excel_closes_with_the_rented_flats(
@@ -686,3 +760,29 @@ def test_cycle_excel_closes_with_the_rented_flats(
 
 def test_cycle_excel_is_not_rebuilt_without_steps(tmp_path: Path):
     assert FileDatamatchSteps(tmp_path, BRAND).close_cycle_report(tmp_path, "x", [], 1, 1) == []
+
+
+def test_prospects_keep_points_without_category_when_removing_non_beverage(
+    tmp_path: Path,
+):
+    # A null category used to drop the point from both sides, uncounted (31 rows, CL)
+    pl.DataFrame(
+        {
+            "dataplor_id": ["d1", "d2", "d3"],
+            "name": ["Bar Uno", "Ferreteria Dos", "Local Tres"],
+            "business_category": ["bar", "hardware_store", None],
+        }
+    ).write_csv(tmp_path / "cleaned.csv")
+    pl.DataFrame({"id.o": ["c1"], "id.c": ["zz"]}).write_csv(tmp_path / "m1.csv")
+
+    result = FileDatamatchSteps(tmp_path, BRAND).build_prospects(
+        "cleaned.csv",
+        ["m1.csv"],
+        tmp_path / "gold/prospects.csv",
+        false_negatives={"d9": "cliente"},
+        non_beverage={"hardware_store": "ferretería"},
+    )
+
+    kept = pl.read_csv(result.file, infer_schema=False)
+    assert kept["dataplor_id"].to_list() == ["d1", "d3"]
+    assert result.rows_in == result.rows_out + len(result.non_beverage)

@@ -164,6 +164,19 @@ def test_happy_path_writes_every_file_with_the_right_numbers(
     assert s["channel"] == "On Premise"
 
 
+def test_parquet_input_gives_the_same_numbers(paths: dict[str, Path]) -> None:
+    """The bronze parquet can be the pipeline input when the Front cleaning is skipped."""
+    raw_parquet = paths["raw"].with_suffix(".parquet")
+    _raw().to_parquet(raw_parquet, index=False)
+
+    s = _run({**paths, "raw": raw_parquet}).summary
+
+    assert s["initial_rows"] == 20
+    assert s["pipeline_drops"] == 4
+    assert s["reconciliation_gap"] == 0
+    assert s["warnings"] == 0
+
+
 def test_happy_path_file_contents(paths: dict[str, Path]) -> None:
     result = _run(paths)
     by_suffix = {f.suffix: f for f in result.files}

@@ -1060,6 +1060,20 @@ def false_negatives_to_remove(state: CleaningState) -> dict[str, str]:
     return {str(k): str(v) for k, v in dict(prepared.get("mistake_ids") or {}).items()}
 
 
+def non_beverage_to_remove(state: CleaningState) -> dict[str, str]:
+    """business_category -> reason of the categories the prospection QA marked as not
+    selling beverages, when the person chose to remove those prospects (2026-12-04)."""
+    info = state.get("prospection_qa") or {}
+    if not info.get("remove_non_beverage"):
+        return {}
+    review = info.get("review") or {}
+    return {
+        str(item["category"]): str(item.get("reason") or "")
+        for item in review.get("non_beverage") or []
+        if item.get("category")
+    }
+
+
 def prospection_qa_upload(state: CleaningState) -> list[dict[str, object]]:
     """The prospection-QA report's destination, added to the prospects' extra uploads."""
     upload = (state.get("prospection_qa") or {}).get("upload")
@@ -1090,6 +1104,7 @@ def make_stage_prospects(deps: Dependencies) -> NodeFn:
                 local_dir / f"{name}.csv",
                 excluded or None,
                 false_negatives_to_remove(state) or None,
+                non_beverage_to_remove(state) or None,
             )
         except (ValueError, OSError, RuntimeError, pl.exceptions.PolarsError) as exc:
             _logger(state).error("Prospects failed: %s", exc)
@@ -1103,6 +1118,7 @@ def make_stage_prospects(deps: Dependencies) -> NodeFn:
             ", ".join(excluded),
             len(result.lodging_rentals),
             len(result.false_negatives),
+            len(result.non_beverage),
         )
         if not qa["qa_ok"]:
             failed = [c["check"] for c in qa["checks"] if not c["ok"]]
@@ -1127,6 +1143,7 @@ def make_stage_prospects(deps: Dependencies) -> NodeFn:
             if result.lodging_file
             else "",
             "falsos_negativos_qa": len(result.false_negatives),
+            "sin_venta_de_bebidas_qa": len(result.non_beverage),
             "pasos_datamatch": [
                 h.get("paso") for h in state.get("datamatch_history") or []
             ],

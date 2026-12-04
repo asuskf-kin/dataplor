@@ -38,14 +38,15 @@ from cleaning_agent.domain.datamatch_thresholds import (
     score_grid,
     valleys,
 )
+from cleaning_agent.domain.front_datamatch import client_col, prospect_col
 
 MARGINAL_ROWS = 10
-# Front output: ".o" = Dataplor option, ".c" = bottler client
+# Front output: ".c" = Dataplor (prospect), ".o" = bottler client (front_datamatch.py)
 PAIR_COLUMNS = (
-    ("name.o", "nombre Dataplor"),
-    ("name.c", "nombre cliente"),
-    ("address.o", "dirección Dataplor"),
-    ("address.c", "dirección cliente"),
+    (prospect_col("name"), "nombre Dataplor"),
+    (client_col("name"), "nombre cliente"),
+    (prospect_col("address"), "dirección Dataplor"),
+    (client_col("address"), "dirección cliente"),
 )
 PAGE_EXTRA_CSS = """
 .charts img{display:block;width:100%;height:auto;border-radius:var(--ka-radius-box);margin:0 0 1rem}

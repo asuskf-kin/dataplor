@@ -106,8 +106,13 @@ close they are to current routes — and deliver it to the warehouse and to the 
   The `_qa.html` carries a static map (matplotlib PNG embedded, no API, tiles, CDN or JS): country and
   province outlines from the same local IGN files, valid clients, and the dropped ones that have a location
   (outside, isolated, other channel) plus the corrected rows, in the `MAP_PALETTE` colours.
-- Each step: the Front matches the client base (`.c` columns) against the cleaned Dataplor (`.o` columns)
-  with the step JSON. A client with `total_score > 0.5` (`datamatch.step_cleanup_threshold`) already has
+- Each step: the Front matches the cleaned Dataplor (`.c` columns, possible prospects; JSON block `client`)
+  against the client base (`.o` columns; JSON block `options`) with the step JSON (user, 2026-12-04;
+  `domain/front_datamatch.py`). Numeric ids the Front writes as `1234567.0` are compared without the `.0`.
+  The prospects are the silver Dataplor minus the points matched in any step, so the Front's Datamatch runs
+  on silver. With weights position 0.6 / name 0.4 the step is answered with `umbral: 0.7` (runbook,
+  "Datamatch in the Front").
+  A client with `total_score > 0.5` (`datamatch.step_cleanup_threshold`) already has
   its Dataplor point and leaves the base.
 - Step outputs: reduced base (`clients_bottler_<bottler>_pasoN.csv`), matches, the JSON, the step QA
   page `datamatch_<bottler>_pasoN_qa.html`, and one cycle Excel for all steps (history, score bands, Front
@@ -228,7 +233,7 @@ User, 2026-11-23 ("agrega este qa después de pasar los pasos"), adapted from th
     models `log1p(sales)`, NaN below -1. Their count goes to the lineage and metadata (`clientes_con_ventas_negativas`).
 - Datamatch, Dataplor and priorización (user, 2026-12-03: "make that step to prepare the other inputs as well"),
   prepared into `data/runs/<thread>/sales_priority/inputs/` (local only, no BOM):
-  - **Datamatch Front** (one row per client `.c` with its best Dataplor candidate `.o`): match = `total_score >`
+  - **Datamatch Front** (Dataplor side `.c`, client side `.o`): match = `total_score >`
     threshold (answer `datamatch_threshold`, default `datamatch.step_cleanup_threshold`, the loop's rule); a point
     two clients matched keeps the best scored. Every other Dataplor point is `no_match` with an empty `pos_id`
     (the repo asserts it). A **final** datamatch gives only its `match` rows (it may list each client, so a point

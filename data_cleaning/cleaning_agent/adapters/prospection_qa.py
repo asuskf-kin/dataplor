@@ -36,6 +36,7 @@ from cleaning_agent.domain.datamatch_steps import (
     lodging_rentals,
     out_of_territory,
 )
+from cleaning_agent.domain.front_datamatch import PROSPECT_ID, front_id
 from cleaning_agent.domain.models import (
     ProspectionQaPrepared,
     ProspectionQaResult,
@@ -183,12 +184,12 @@ class FileProspectionQa:
         matched_ids = (
             pl.concat(
                 [
-                    self._read(f).select(pl.col("id.o").cast(pl.Utf8))
+                    self._read(f).select(front_id(PROSPECT_ID))
                     for f in match_files
                 ]
             )
             .drop_nulls()
-            .get_column("id.o")
+            .get_column(PROSPECT_ID)
             .unique()
         )
         cleaned = self._read(cleaned_file)

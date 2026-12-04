@@ -138,10 +138,11 @@ datamatch:
   # Prospectos (Dataplor limpio sin los clientes ya encontrados): primer dato de gold
   prospects_template: "{layer}/ko/{pais}/{bottler}/prospecting-data/{fecha}"
   qa_process_template: "{layer}/ko/{pais}/{bottler}/data_match_process/qa_process/{fecha}"
-  # Columnas del resultado del Front (.c = base de clientes, .o = Dataplor)
+  # Columnas del resultado del Front: .c = Dataplor (posibles prospectos), .o = clientes
+  # del bottler (usuario 2026-12-04; domain/front_datamatch.py)
   step_columns:
-    match_client_id: "id.c"
-    match_dataplor_id: "id.o"
+    match_client_id: "id.o"
+    match_dataplor_id: "id.c"
     score: "total_score"
     client_id: "pos_id"
     dataplor_id: "dataplor_id"

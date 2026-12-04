@@ -57,6 +57,14 @@ from cleaning_agent.domain.datamatch_steps import (
     score_bins,
     step_summary,
 )
+from cleaning_agent.domain.front_datamatch import (
+    CLIENT_ID,
+    CLIENT_SECTION,
+    PROSPECT_ID,
+    client_col,
+    front_id,
+    prospect_col,
+)
 from cleaning_agent.domain.models import (
     DatamatchInputs,
     DatamatchStepResult,
@@ -78,19 +86,20 @@ LODGING_COLUMNS = (
     "longitude",
 )
 
-# Front output (Datamatch): ".c" = client base (POS), ".o" = options (Dataplor)
+# Front output (Datamatch): ".c" = Dataplor (prospects), ".o" = client base
+# (domain/front_datamatch.py, user 2026-12-04)
 DEFAULT_COLUMNS = {
-    "match_client_id": "id.c",
-    "match_dataplor_id": "id.o",
+    "match_client_id": CLIENT_ID,
+    "match_dataplor_id": PROSPECT_ID,
     "score": "total_score",
     "client_id": "pos_id",
-    # Column of the cleaned Dataplor that id.o points to
+    # Column of the cleaned Dataplor that the Dataplor-side id points to
     "dataplor_id": "dataplor_id",
 }
 # Only identifiers and scores go to the Excel: never names, addresses or coordinates
 MATCH_REPORT_COLUMNS = (
-    "id.c",
-    "id.o",
+    PROSPECT_ID,
+    CLIENT_ID,
     "match_por",
     "causa",
     "total_score",
@@ -102,11 +111,18 @@ MATCH_REPORT_COLUMNS = (
 )
 # Client and Dataplor coordinates in the Front output: only used to measure the match
 # distance, never written to a report
-MATCH_COORDINATES = ("latitude.c", "longitude.c", "latitude.o", "longitude.o")
+MATCH_COORDINATES = (
+    client_col("latitude"),
+    client_col("longitude"),
+    prospect_col("latitude"),
+    prospect_col("longitude"),
+)
 REPORT_NAME = "qa_process_report_{client}.xlsx"
 STEP_COLUMN = "paso"
 # Province column of the cleaned Dataplor (out-of-territory filter)
 STATE_COL = "state"
+# Category column of the cleaned Dataplor (categories that do not sell beverages)
+CATEGORY_COL = "business_category"
 # Front JSON keys left out of the Excel: the person in charge is personal data
 PRIVATE_JSON_KEYS = {"slack"}
 
@@ -129,6 +145,16 @@ class FileDatamatchSteps:
     def _read_csv(self, path: Path) -> pl.DataFrame:
         # Strings only: the reduced base must keep every value exactly as received
         return pl.read_csv(path, infer_schema=False, separator=csv_separator(path))
+
+    def _front_ids(self, datamatch: pl.DataFrame) -> pl.DataFrame:
+        """Both id columns without the float ``.0`` the Front adds to numeric ids, so
+        they match the client base and the cleaned Dataplor as received."""
+        ids = [
+            self.columns[k]
+            for k in ("match_client_id", "match_dataplor_id")
+            if self.columns[k] in datamatch.columns
+        ]
+        return datamatch.with_columns(front_id(c) for c in ids)
 
     def _front_params(self, step_json: str) -> dict[str, Any]:
         if not step_json:
@@ -235,6 +261,7 @@ class FileDatamatchSteps:
         target: Path,
         excluded_states: list[str] | None = None,
         false_negatives: Mapping[str, str] | None = None,
+        non_beverage: Mapping[str, str] | None = None,
     ) -> ProspectsResult:
         """Writes the cleaned Dataplor without the points matched in any loop step."""
         dataplor_id = self.columns["match_dataplor_id"]
@@ -263,12 +290,29 @@ class FileDatamatchSteps:
         # Clients the prospection QA found among the prospects (the person said remove)
         removed_fn: dict[str, str] = {}
         if false_negatives:
-            fn_mask = pl.col(id_col).is_in(list(false_negatives))
+            fn_mask = pl.col(id_col).is_in(list(false_negatives)).fill_null(False)
             removed_fn = {
                 str(i): str(false_negatives[str(i)])
                 for i in prospects.filter(fn_mask).get_column(id_col).to_list()
             }
             prospects = prospects.filter(~fn_mask)
+        # Categories the prospection QA marked as not selling beverages (person's OK)
+        removed_nb: dict[str, str] = {}
+        if non_beverage:
+            if CATEGORY_COL not in prospects.columns:
+                raise DatamatchStepError(f"cleaned Dataplor has no column {CATEGORY_COL!r}")
+            # A point with no category stays a prospect: is_in gives null there, and a
+            # null mask would drop it from both sides without being counted (2026-12-04)
+            nb_mask = pl.col(CATEGORY_COL).is_in(list(non_beverage)).fill_null(False)
+            gone = prospects.filter(nb_mask)
+            removed_nb = dict(
+                zip(
+                    gone.get_column(id_col).cast(pl.Utf8).to_list(),
+                    gone.get_column(CATEGORY_COL).cast(pl.Utf8).to_list(),
+                    strict=True,
+                )
+            )
+            prospects = prospects.filter(~nb_mask)
         # Extra step after the Datamatch: rented flats are not outlets (user, 2026-11-23)
         rental = lodging_rentals(prospects)
         rentals, prospects = prospects.filter(rental), prospects.filter(~rental)
@@ -319,6 +363,7 @@ class FileDatamatchSteps:
             ),
             lodging_file=lodging_file,
             false_negatives=removed_fn,
+            non_beverage=removed_nb,
             lodging_rentals={
                 str(i): lodging_term(n)
                 for i, n in zip(
@@ -343,11 +388,13 @@ class FileDatamatchSteps:
     ) -> DatamatchStepResult:
         params = self._front_params(inputs.step_json)
         client_id = str(
-            ((params.get("client") or {}).get("columns") or {}).get("id")
+            ((params.get(CLIENT_SECTION) or {}).get("columns") or {}).get("id")
             or self.columns["client_id"]
         )
         match_id, score = self.columns["match_client_id"], self.columns["score"]
-        datamatch = self._read_csv(resolve(self.project_root, inputs.datamatch_file))
+        datamatch = self._front_ids(
+            self._read_csv(resolve(self.project_root, inputs.datamatch_file))
+        )
         clients = self._read_csv(resolve(self.project_root, inputs.clients_file))
         for frame, needed, name in (
             (datamatch, (match_id, score), "Datamatch result"),

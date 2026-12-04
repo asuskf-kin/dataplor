@@ -65,17 +65,17 @@ Each row is one stop of the agent (`interrupt.kind`). "You" = the operator.
 | 3 | **Inputs**: GeoJSON of the territory or the client CSV | e.g. `prospection-datacleaning/global_geojson/Argentina_Andina.geojson` | Downloaded next to the raw (`data/raw/<pais>/<bottler>/insumos/`). |
 | 4 | **Plan** (mode, paths, modules 1–7) | approve, or change modules | The 8 cleaning steps come on by default (modules 1–6, channel filter 7, Airbnb 8 = module 7). Module 7 always runs, even if left out; module 0 (nightlife only) is opt-in and skips module 5. Pre-filter runs (minutes on a full country). |
 | 5 | **Bronze upload** — QA page + metadata of the pre-filtered parquet (removed by reason; the categories that do not sell beverages and, in a tradicional run, the modern-trade points, one by one) + `_custom_bcat.xlsx` (KEEP / DISCARD by business_category, for the Front's custom bcat file) | approve / keep local | Uploaded to bronze + a copy beside the raw (`…/distance/<fecha>/`). |
-| 6 | **Front (Dataplor)** — the agent gives you the bronze files | Run the Dataplor step in the Front, then give the result CSV path and its `json_config.json` | Default container: `prospection-datacleaning`. |
+| 6 | **Front (Dataplor)** — the agent gives you the bronze files | Run the Dataplor step in the Front, then give the result CSV path and its `json_config.json`. If you skip the Front cleaning (the bronze pre-filter is enough), give the bronze parquet and its `_metadata.json` instead: modules 1–7 clean it (CSV or parquet both work) | Default container: `prospection-datacleaning`. |
 | 7 | **Patterns** (only when the country file is missing or > 6 months old) | review Claude's diff of `patterns_<iso2>.py`, approve | Chain/franchise regex updated. |
 | 8 | **Franchise review** — Claude lists remaining franchises (OXXO, Costco…) | confirm the list, then *remove* yes/no | Marked rows; `_sin_franquicias.csv` (and the channel CSV without them) only when removed — "solo marcar" keeps them in every deliverable. The Airbnb points (module 7) are already out of it. |
 | 9 | **Silver upload** — cleaned parquet, drop report, executive report (HTML/PDF/Excel) | approve | `silver/ko/<pais>/<bottler>/dataplor/<fecha>/`. The report opens with **Paso 0** (raw rows → removed before the Front → sent to the Front → removed in the Front → received) and the Excel has an **Airbnb** sheet (each rented flat removed, with the word that matched). |
 | 10 | **Gold upload** — executive Excel + metadata | approve | `gold/ko/<pais>/<bottler>/dataplor/<fecha>/`. |
 | 10b | **Validación de clientes bottler — obligatoria** (once, before the first Datamatch step) | the client CSV (default: the one given earlier), the channel (`todos` by default) and the **GeoJSON of the bottler's territory** (default: the run's own, or the one found in `prospection-datacleaning/global_geojson/` whose name carries the bottler; `territory_candidates` lists them). It cannot be skipped. | Validated base (+ `territorio_bottler` column: zone or "Fuera del territorio"; clients outside are marked, never removed) + metadata + QA with map in `bronze/ko/<pais>/<bottler>/clients/<fecha>/`; after you approve the upload it becomes the default client base of step 11. Only a country without configured limits skips it (warning in the log). |
-| 11 | **Front (Datamatch) — step N** | Run Datamatch in the Front with the step JSON (`paso1.json`…). Give the result path (e.g. `silver/ko/ar/andina/<…>_data_match_process/<fecha>/final_output.csv`, container `prospecting-data`), the client base path and the JSON | The agent downloads both. |
+| 11 | **Front (Datamatch) — step N** | Run Datamatch in the Front on the **silver** Dataplor (see "Datamatch in the Front" below) with the step JSON (`paso1.json`…). Give the result path (e.g. `silver/ko/ar/andina/<…>_data_match_process/<fecha>/final_output.csv`, container `prospecting-data`), the client base path, the JSON and the cleanup threshold (`umbral`) | The agent downloads both. |
 | 12 | **Datamatch step upload** — reduced client base, matches, JSON, step `_qa.html`, cycle Excel | approve | `silver/…/data_match_process/qa_process/<fecha>/pasoN/` + report in `<fecha>/`. |
 | 13 | **¿Otro paso o seguimos?** | another step → back to 11 with the reduced client base as default · done → continue | Loop until you say done. |
 | 13b | **QA de prospección** — Claude Code maps the categories and looks up the market; then, if it found prospects that look like clients (false negatives), you decide | remove · keep | Report in `silver/…/qa_process/<fecha>/` (goes up with the prospects); maps, Excel files and the false-negative list stay in the local mirror (`…/prospection_qa/`). |
-| 14 | **Gold prospects** — cleaned Dataplor minus every matched point | approve | `gold/ko/<pais>/<bottler>/prospecting-data/<fecha>/prospects_*.csv`. |
+| 14 | **Gold prospects** — silver cleaned Dataplor minus every matched point (`id.o` filled and `total_score > umbral`, any step) | approve | `gold/ko/<pais>/<bottler>/prospecting-data/<fecha>/prospects_*.csv`. |
 | 15 | **Priorización** — config, period, input (the prospects), output dir | run (it writes to Azure itself, 15–50 min) | `bronze/ko/<pais>/<bottler>/providers/dataplor_on_premise_priority_<bottler>_<pais>/<fecha>/`. |
 | 16 | **Priorización metadata** — QA of both outputs | approve | Sidecars uploaded; the CSVs are verified, not re-sent. |
 | 17 | **Gold delivery package** — KO/BOTTLER CSVs and maps, opportunity Excel, deck | approve | `gold/…/prospecting-data/<fecha>/` + `results_ko/` + `results_bottler/`. Every sidecar carries the section `vtm` (the 16 fields of the team's log, spec §5.1). |
@@ -98,10 +98,28 @@ uv run python -m cleaning_agent clean-clients --src "data/drop_zone/ko/ar/andina
 Review `<name>_qa.html` in `data/bronze/ko/<pais>/<bottler>/clients/<fecha>/` and use the CSV as the client
 base of step 1. The country polygon is read from `data/reference/limites/<pais>/` (IGN for AR, no network).
 
+### Datamatch in the Front (how to set it up, user 2026-12-04)
+
+- **Block `client` = the silver Dataplor** (`silver/ko/<pais>/<bottler>/dataplor/<fecha>/pdv_*.parquet`), never
+  bronze: the prospects come from silver, and a Datamatch on bronze scores points the cleaning removed.
+  In the output its columns end in **`.c`** (possible prospects; `id.c` = `dataplor_id`).
+- **Block `options` = the client base** of this step. Its columns end in **`.o`** (`id.o` = client id; empty
+  when the Dataplor point has no candidate client). The Front writes numeric ids as `1234567.0`; the
+  agent compares them without the `.0`.
+- **Name column of the client base: the commercial name** (e.g. Embonor `Clientes - Nombre Fantasia`), not
+  the legal one (SpA, Ltda…). Clients without a commercial name get no name evidence; a later step with
+  the legal name over the reduced base can find them.
+- **Weights:** position 0.6, name 0.4, address 0, phonetic 0 (address scores high even for unrelated
+  neighbours; phonetic adds noise). The Front's own threshold does not matter: the agent decides.
+- **Cleanup threshold (`umbral` in the answer): 0.7 with those weights.** A pair with no name similarity
+  tops out at 0.6 from distance alone, so 0.7 asks for some name evidence (cl/embonor: 7,628 matches, ~90%
+  with name evidence, vs 22,581 at 0.5). The config default (`datamatch.step_cleanup_threshold`, 0.5) is
+  for other weightings.
+
 1. In the Front, run Datamatch with the client base of this step and the step JSON (`pasoN.json`).
-2. Give the agent the result (`final_output.csv`), the client base and the JSON.
-3. The agent removes the clients with `total_score > 0.5` from the base (they already have their Dataplor
-   point), writes the reduced base and the cycle Excel, and asks before uploading.
+2. Give the agent the result (`final_output.csv`), the client base, the JSON and `umbral`.
+3. The agent removes the clients with `total_score > umbral` from the base (they already have their
+   Dataplor point), writes the reduced base and the cycle Excel, and asks before uploading.
 4. Next step: upload the reduced base (`clients_bottler_<bottler>_pasoN.csv`, already in silver) to the
    Front as the client base and repeat. When no further step is needed, answer "done".
 5. No Datamatch this time: answer `{"skip": true}` at step 11. Priorización (step 15) then reads the

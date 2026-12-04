@@ -453,6 +453,9 @@ class ProspectsResult(BaseModel):
     # Dataplor id -> reason, for the false negatives of the prospection QA the person
     # chose to remove (they are bottler clients the Datamatch did not match)
     false_negatives: dict[str, str] = Field(default_factory=dict)
+    # Dataplor id -> business_category, for the prospects in categories the prospection
+    # QA marked as not selling beverages and the person chose to remove (2026-12-04)
+    non_beverage: dict[str, str] = Field(default_factory=dict)
 
 
 class CategoryMapping(_Answer):
@@ -507,6 +510,9 @@ class FalseNegativesDecision(_Answer):
     """The person's call on the false negatives found by the prospection QA."""
 
     remove: bool
+    # The prospects in the categories marked as not selling beverages leave too
+    # (user, 2026-12-04: "Ambos"); off by default, they stay flagged in the report
+    remove_non_beverage: bool = False
     note: str | None = Field(None, max_length=MAX_NOTE_LENGTH)
 
 

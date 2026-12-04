@@ -267,6 +267,7 @@ class DatamatchStepPort(Protocol):
         target: Path,
         excluded_states: list[str] | None = None,
         false_negatives: Mapping[str, str] | None = None,
+        non_beverage: Mapping[str, str] | None = None,
     ) -> ProspectsResult: ...
 
     def close_cycle_report(

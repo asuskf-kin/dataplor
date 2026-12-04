@@ -75,14 +75,14 @@ def test_step_writes_the_threshold_page_but_does_not_upload_it(tmp_path: Path):
     n = 60
     pl.DataFrame(
         {
-            "id.c": [f"c{i}" for i in range(n)],
-            "name.c": [f"Cliente Ficticio {i}" for i in range(n)],
-            "id.o": [f"d{i}" for i in range(n)],
-            "name.o": [f"Lugar Ficticio {i}" for i in range(n)],
-            "latitude.c": ["-31.4"] * n,
-            "longitude.c": ["-64.2"] * n,
-            "latitude.o": ["-31.4003"] * n,
+            "id.o": [f"c{i}" for i in range(n)],
+            "name.o": [f"Cliente Ficticio {i}" for i in range(n)],
+            "id.c": [f"d{i}" for i in range(n)],
+            "name.c": [f"Lugar Ficticio {i}" for i in range(n)],
+            "latitude.o": ["-31.4"] * n,
             "longitude.o": ["-64.2"] * n,
+            "latitude.c": ["-31.4003"] * n,
+            "longitude.c": ["-64.2"] * n,
             "name_score": [f"{v:.3f}" for v in rng.uniform(0, 1, n)],
             "address_score": [f"{v:.3f}" for v in rng.uniform(0, 1, n)],
             "total_score": [f"{v:.3f}" for v in rng.uniform(0.25, 1, n)],
