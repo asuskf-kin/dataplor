@@ -32,6 +32,8 @@ from cleaning_agent.adapters.qa_point_map import MapLayer, render_point_map
 from cleaning_agent.adapters.xlsx_brand import XlsxStyle, band
 from cleaning_agent.adapters.xlsx_brand import table as xlsx_table
 from cleaning_agent.domain.datamatch_steps import (
+    DATAPLOR_ID_COL,
+    dataplor_ids,
     drop_known_points,
     lodging_rentals,
     out_of_territory,
@@ -181,14 +183,9 @@ class FileProspectionQa:
         out_dir.mkdir(parents=True, exist_ok=True)
         dp_id = dataplor_cols["id"]
         matched_ids = (
-            pl.concat(
-                [
-                    self._read(f).select(pl.col("id.o").cast(pl.Utf8))
-                    for f in match_files
-                ]
-            )
+            pl.concat([dataplor_ids(self._read(f)) for f in match_files])
             .drop_nulls()
-            .get_column("id.o")
+            .get_column(DATAPLOR_ID_COL)
             .unique()
         )
         cleaned = self._read(cleaned_file)

@@ -87,7 +87,7 @@ def test_explore_writes_a_run_config_without_touching_the_qa_project(
     result = _adapter(tmp_path, qa_project).explore(INPUTS, "t1", _gold(tmp_path))
 
     config = yaml.safe_load(
-        (tmp_path / "runs/t1/datamatch_qa/qa_config.yaml").read_text()
+        (tmp_path / "runs/t1/datamatch_qa/qa_config.yaml").read_text(encoding="utf-8")
     )
     assert (
         config["project"]["client"] == "Femsa" and config["project"]["country"] == "mx"
@@ -112,7 +112,7 @@ def test_run_passes_thresholds_and_collects_csvs(tmp_path, qa_project, monkeypat
     )
 
     config = yaml.safe_load(
-        (tmp_path / "runs/t1/datamatch_qa/qa_config.yaml").read_text()
+        (tmp_path / "runs/t1/datamatch_qa/qa_config.yaml").read_text(encoding="utf-8")
     )
     assert config["thresholds"] == {"match": 0.75, "super_match": 0.85}
     assert [Path(f).name.split("_")[0] for f in result.files] == ["Datamatch", "match"]

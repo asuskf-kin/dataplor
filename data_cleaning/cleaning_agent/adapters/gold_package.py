@@ -1,22 +1,23 @@
 """GoldPackagePort adapter: builds the gold delivery package of a prospecting run.
 
-Modelled on the approved Golfo package (KO / BOTTLER results, opportunity Excel,
+Standardized format (the approved delivery package (KO / BOTTLER results, opportunity Excel,
 maps and deck). Inputs are local files of the DWH mirror:
 
 - the priorización deliverable (scored prospects, 36 columns);
 - the bottler's client base, read only for the columns the BOTTLER version needs
   (id, name, region, jefatura, city and coordinates): its rows never reach a log,
   the KO files or the Excel, which only carry counts;
-- the Andina territory GeoJSON (territory of the maps, optional; when its features name
+- the territory GeoJSON (optional; when its features name
   their regions, each prospect gets the ``region`` column).
 
-CSVs follow the approved Golfo files: UTF-8 with BOM, comma, CRLF, quotes only where a
+CSVs follow the standardized format: UTF-8 with BOM, comma, CRLF, quotes only where a
 field needs them, and no line break inside a field (Excel and naive readers would split
 the row).
 """
 
 import json
 import logging
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +33,7 @@ from cleaning_agent.adapters.brand import KinBrand
 from cleaning_agent.adapters.excel_csv import csv_separator, write_csv
 from cleaning_agent.adapters.filesystem import resolve
 from cleaning_agent.adapters.prospecting_deck import render_deck
-from cleaning_agent.adapters.prospection_map import render_map
+from cleaning_agent.adapters.standard_map import render_standard_map
 from cleaning_agent.adapters.xlsx_brand import XlsxStyle, band, section, table
 from cleaning_agent.domain.gold_package import (
     HEX_RESOLUTIONS,
@@ -40,13 +41,17 @@ from cleaning_agent.domain.gold_package import (
     bottler_columns,
     coordinates_swapped,
     deck_figures,
+    in_priority_order,
     ko_columns,
     opportunity_by,
     opportunity_summary,
-    with_poi_ref,
     with_priority,
 )
-from cleaning_agent.domain.models import GoldPackageRequest, GoldPackageResult
+from cleaning_agent.domain.models import (
+    ClientColumns,
+    GoldPackageRequest,
+    GoldPackageResult,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -129,7 +134,7 @@ class FileGoldPackage:
 
     @staticmethod
     def _nearest_client(
-        prospects: pl.DataFrame, clients: pl.DataFrame, reference: list[str]
+        prospects: pl.DataFrame, clients: pl.DataFrame, columns: ClientColumns
     ) -> pl.DataFrame:
         """Nearest current client of each prospect (haversine) and its distance."""
         tree = BallTree(
@@ -143,8 +148,11 @@ class FileGoldPackage:
         )
         distance, index = tree.query(points, k=1)
         rows: list[int] = [int(i) for i in index[:, 0]]
+        reference = columns.reference
         nearest: pl.DataFrame = clients.select(reference)[rows]
-        nearest = nearest.rename({c: f"ref_{c}_cercano" for c in reference})
+        nearest = nearest.rename(
+            dict(zip(reference, columns.reference_headers(), strict=True))
+        )
         combined: pl.DataFrame = pl.concat(
             [
                 prospects,
@@ -190,12 +198,10 @@ class FileGoldPackage:
         if missing:
             raise GoldPackageError(f"scored prospects have no column(s) {missing}")
         clients, swapped = self._clients(request, scored)
-        prospects = with_poi_ref(
+        prospects = in_priority_order(
             with_priority(
                 self._hexes(
-                    self._nearest_client(
-                        scored, clients, request.client_columns.reference
-                    )
+                    self._nearest_client(scored, clients, request.client_columns)
                 )
             )
         )
@@ -210,7 +216,7 @@ class FileGoldPackage:
 
     def build(self, request: GoldPackageRequest) -> GoldPackageResult:
         scored, clients, swapped, prospects = self._prepare(request)
-        ref_cols = [f"ref_{c}_cercano" for c in request.client_columns.reference]
+        ref_cols = request.client_columns.reference_headers()
 
         out = request.out_dir
         names = request.names()
@@ -245,6 +251,10 @@ class FileGoldPackage:
         _write_opportunity_xlsx(xlsx, self.brand, request, summary, by_city, by_state)
 
         ko_map, bottler_map = self._write_maps(request, prospects, clients)
+        _local_copy(
+            request,
+            {"ko_csv": ko_csv, "bottler_csv": bottler_csv, "ko_map": ko_map, "bottler_map": bottler_map},
+        )
 
         figures = deck_figures(
             prospects, request.clients_total, request.dataplor_total, request.matched
@@ -297,25 +307,14 @@ class FileGoldPackage:
         names = request.names()
         ko_map = request.out_dir / "results_ko" / names["ko_map"]
         bottler_map = request.out_dir / "results_bottler" / names["bottler_map"]
-        territory = (
-            _territory(resolve(self.project_root, request.territory_geojson))
-            if request.territory_geojson
-            else []
-        )
         title = (
             f"Prospección digital — {request.bottler_label} ({request.country_label})"
         )
         for target, audience in ((ko_map, "ko"), (bottler_map, "bottler")):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(
-                render_map(
-                    prospects,
-                    clients,
-                    territory,
-                    self.brand,
-                    title,
-                    audience,
-                    request.client_columns,
+                render_standard_map(
+                    prospects, clients, title, audience, request.client_columns
                 ),
                 encoding="utf-8",
             )
@@ -329,8 +328,21 @@ class FileGoldPackage:
         """
         _, clients, _, prospects = self._prepare(request)
         ko_map, bottler_map = self._write_maps(request, prospects, clients)
+        _local_copy(request, {"ko_map": ko_map, "bottler_map": bottler_map})
         logger.info("Maps rebuilt for %s in %s", request.run_name, request.out_dir)
         return [str(ko_map), str(bottler_map)]
+
+
+def _local_copy(request: GoldPackageRequest, files: dict[str, Path]) -> None:
+    """Same bytes under the standardized delivery names, outside the DWH mirror (never uploaded)."""
+    if request.local_copy_dir is None:
+        return
+    target_dir = request.local_copy_dir
+    target_dir.mkdir(parents=True, exist_ok=True)
+    names = request.delivery_names()
+    for key, source in files.items():
+        shutil.copyfile(source, target_dir / names[key])
+    logger.info("Local copy with the standardized names in %s", target_dir)
 
 
 def _regions(path: Path, prospects: pl.DataFrame) -> list[str | None] | None:
@@ -358,25 +370,6 @@ def _regions(path: Path, prospects: pl.DataFrame) -> list[str | None] | None:
     ]
 
 
-def _territory(path: Path) -> list[list[list[float]]]:
-    """Outer rings of the territory GeoJSON as [[lat, lon], ...] (rounded, light)."""
-    if not path.is_file():
-        return []
-    data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
-    rings: list[list[list[float]]] = []
-    for feature in data.get("features", []):
-        geometry = feature.get("geometry") or {}
-        polygons = geometry.get("coordinates", [])
-        if geometry.get("type") == "Polygon":
-            polygons = [polygons]
-        for polygon in polygons:
-            if polygon:
-                ring = polygon[0]
-                step = max(1, len(ring) // 2000)  # keep the outline light
-                rings.append([[round(p[1], 5), round(p[0], 5)] for p in ring[::step]])
-    return rings
-
-
 def _write_opportunity_xlsx(
     target: Path,
     brand: KinBrand,
@@ -385,7 +378,7 @@ def _write_opportunity_xlsx(
     by_city: list[dict[str, Any]],
     by_state: list[dict[str, Any]],
 ) -> None:
-    """Golfo's 'Análisis de Oportunidad': Dataplor vs the bottler's client base."""
+    """Standard 'Análisis de Oportunidad': Dataplor vs the bottler's client base."""
     style = XlsxStyle(brand)
     wb = Workbook()
     ws = wb.active

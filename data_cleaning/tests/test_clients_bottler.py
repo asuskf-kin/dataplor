@@ -232,5 +232,20 @@ def test_cli_parser_accepts_clean_clients(monkeypatch: pytest.MonkeyPatch) -> No
 
     monkeypatch.setattr(clients_clean, "clean_clients_command", fake)
     assert cli.main(["clean-clients", "--src", "x.csv", "--country", "ar",
-                     "--bottler", "andina", "--canal", "moderno"]) == 0
+                     "--bottler", "andina", "--canal", "moderno",
+                     "--alcance", "gba_nocturnos"]) == 0
     assert seen["args"].canal == "moderno" and seen["args"].fecha is None
+    assert seen["args"].alcance == "gba_nocturnos"
+
+
+def test_validated_base_name_says_what_it_covers() -> None:
+    from cleaning_agent.adapters.clients_bottler import validated_name
+
+    src = Path("Listado clientes Andina.csv")
+    assert (
+        validated_name(src, "Femsa", "mx", "Coyoacán nocturnos", "todos", "20261203")
+        == "clientes_femsa_mx_coyoacan_nocturnos_todos_20261203"
+    )
+    assert validated_name(src, "andina", "ar", "", "todos", "20261203") == (
+        "listado_clientes_andina_todos_validos"
+    )

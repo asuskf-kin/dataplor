@@ -7,6 +7,7 @@ Same three steps for every layer, so silver and gold reuse them:
 - upload_<layer>: uploads file + sidecars (overwrite: re-running is safe).
 """
 
+import tempfile
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -25,12 +26,17 @@ from cleaning_agent.application.graph.nodes import (
     _validate,
     layer_dir,
     record_stage,
+    report_formats,
     upstream_of,
 )
 from cleaning_agent.application.graph.state import CleaningState
+from cleaning_agent.domain.datamatch_policy import developer_alerts
 from cleaning_agent.domain.datamatch_steps import (
+    ITERATION,
     LODGING_RENTAL_REGEX,
+    dataplor_in_c,
     prospects_qa,
+    side_labels,
     step_folder,
 )
 from cleaning_agent.domain.franchises import mark_franchises
@@ -48,7 +54,14 @@ from cleaning_agent.domain.models import (
 )
 from cleaning_agent.domain.qa import pipeline_qa, prefilter_qa
 from cleaning_agent.domain.storage_errors import BlobExistsError
-from cleaning_agent.domain.warehouse import Layer, folder, layer_prefix, pdv_label
+from cleaning_agent.domain.warehouse import (
+    FRONT_PARQUET_WARNING,
+    Layer,
+    folder,
+    layer_prefix,
+    pdv_label,
+    recommend_bronze_format,
+)
 
 # Folder right after the date: which method cleaned the data (user-defined names)
 METHOD_FOLDER = {
@@ -140,6 +153,7 @@ def make_stage_bronze(deps: Dependencies) -> NodeFn:
                     bottler,
                     state["run_date"],
                     deps.dwh_path_template,
+                    alcance=str(state.get("alcance") or ""),
                 ),
                 method,
             )
@@ -153,6 +167,9 @@ def make_stage_bronze(deps: Dependencies) -> NodeFn:
             # Layer files are Parquet (user rule); the pipeline keeps reading its CSV
             mirrored = deps.staging.mirror(source, local_dir / f"{name}.parquet")
             qa = prefilter_qa(counts, deps.staging.count_rows(mirrored))
+            recommended, csv_mb = recommend_bronze_format(
+                deps.staging.file_size(mirrored), deps.bronze_parquet_above_csv_mb
+            )
         except (OSError, ValueError, RuntimeError) as exc:
             _logger(state).error("Bronze staging failed: %s", exc)
             return {"status": "failed", "error": f"Bronze ({source}): {exc}"}
@@ -231,6 +248,16 @@ def make_stage_bronze(deps: Dependencies) -> NodeFn:
                 # Also next to the raw Dataplor it came from (user rule)
                 "copies": copies,
                 "qa": {k: v for k, v in qa.items()},
+                # One format is uploaded, chosen at confirm_bronze (user, 2026-12-03);
+                # the CSV and its sidecars are written only if the person picks it
+                "format_choice": {
+                    "recomendado": recommended,
+                    "csv_estimado_mb": csv_mb,
+                    "umbral_mb": deps.bronze_parquet_above_csv_mb,
+                    "parquet": mirrored,
+                    "csv": str(local_dir / f"{name}.csv"),
+                },
+                "metadata": metadata,
             },
             "warnings": []
             if qa["qa_ok"]
@@ -238,6 +265,83 @@ def make_stage_bronze(deps: Dependencies) -> NodeFn:
         }
 
     return stage_bronze
+
+
+def _format_choice(pending: dict[str, object]) -> dict[str, Any] | None:
+    choice = pending.get("format_choice")
+    return choice if isinstance(choice, dict) else None
+
+
+def _format_question(choice: dict[str, Any]) -> dict[str, Any]:
+    """What the person sees to choose the bronze format (user, 2026-12-03)."""
+    heavy = choice["recomendado"] == "parquet"
+    return {
+        "pregunta": "¿En qué formato subo el bronze para el Front?",
+        "opciones": ["csv", "parquet"],
+        "recomendado": choice["recomendado"],
+        "motivo": (
+            f"El CSV pesaría ~{choice['csv_estimado_mb']} MB (más de "
+            f"{choice['umbral_mb']} MB): archivo muy pesado, conviene parquet."
+            if heavy
+            else f"CSV (~{choice['csv_estimado_mb']} MB): es el formato que el Front "
+            "procesa sin errores."
+        ),
+        "aviso_front": FRONT_PARQUET_WARNING,
+        "nota": "Se sube un solo formato, con su _metadata.json y _qa.html.",
+    }
+
+
+def _stage_bronze_csv(
+    deps: Dependencies, state: CleaningState, pending: dict[str, object]
+) -> tuple[list[str], str | None]:
+    """CSV copy of the bronze parquet with its own sidecars: (files, error)."""
+    choice = _format_choice(pending) or {}
+    raw_meta = pending.get("metadata")
+    metadata: dict[str, Any] = dict(raw_meta) if isinstance(raw_meta, dict) else {}
+    target = Path(str(choice["csv"]))
+    try:
+        csv_path = deps.staging.write_csv(str(choice["parquet"]), target)
+        rows = deps.staging.count_rows(csv_path)
+    except (OSError, ValueError, RuntimeError) as exc:
+        _logger(state).error("Bronze CSV failed: %s", exc)
+        return [], f"Bronze CSV ({target}): {exc}"
+    qa = pending.get("qa")
+    expected = qa.get("filas_conservadas") if isinstance(qa, dict) else None
+    if expected is not None and rows != expected:
+        return [], f"Bronze CSV: {rows} filas, se esperaban {expected}"
+    destinos = metadata.get("destinos")
+    metadata.update(
+        {
+            "archivo": target.name,
+            "formato": "csv (UTF-8 sin BOM, coma)",
+            "destinos": [
+                str(d).removesuffix(".parquet") + ".csv"
+                for d in (destinos if isinstance(destinos, list) else [])
+            ],
+            "espejo_local": csv_path,
+        }
+    )
+    # Same stem as the parquet: only one format is uploaded, so its sidecars describe it
+    sidecars = deps.staging.write_sidecars(
+        metadata,
+        target.with_name(f"{target.stem}_metadata.json"),
+        target.with_name(f"{target.stem}_qa.html"),
+    )
+    return [csv_path, *sidecars], None
+
+
+def _stage_bronze_parquet(deps: Dependencies, pending: dict[str, object]) -> list[str]:
+    """The parquet staged by stage_bronze with sidecars that describe it."""
+    choice = _format_choice(pending) or {}
+    raw_meta = pending.get("metadata")
+    metadata: dict[str, Any] = dict(raw_meta) if isinstance(raw_meta, dict) else {}
+    parquet = Path(str(choice["parquet"]))
+    sidecars = deps.staging.write_sidecars(
+        metadata,
+        parquet.with_name(f"{parquet.stem}_metadata.json"),
+        parquet.with_name(f"{parquet.stem}_qa.html"),
+    )
+    return [str(parquet), *sidecars]
 
 
 def make_confirm_layer(deps: Dependencies, layer: Layer) -> NodeFn:
@@ -248,6 +352,7 @@ def make_confirm_layer(deps: Dependencies, layer: Layer) -> NodeFn:
             "container": pending.get("container", deps.dwh_container),
             "blob_prefix": pending.get("blob_prefix", ""),
         }
+        choice = _format_choice(pending)
         answer = interrupt(
             {
                 "kind": "confirm_layer_upload",
@@ -274,7 +379,14 @@ def make_confirm_layer(deps: Dependencies, layer: Layer) -> NodeFn:
                 # Executive report (funnel, PDF, HTML) to review with the layer files
                 "report_files": state.get("report_files", []),
                 "storage_configured": deps.storage.is_configured(),
-                "answer_format": {"approved": True, "replace": False},
+                # For whoever approves; it is not written into the files being uploaded
+                "alertas_desarrollador": developer_alerts(state),
+                **({"formato": _format_question(choice)} if choice else {}),
+                "answer_format": {
+                    "approved": True,
+                    "replace": False,
+                    **({"format": choice["recomendado"]} if choice else {}),
+                },
                 "errors": state.get("errors", []),
             }
         )
@@ -298,9 +410,24 @@ def make_confirm_layer(deps: Dependencies, layer: Layer) -> NodeFn:
             return _retry(
                 state, ["Azure is not configured (AZURE_STORAGE_CONNECTION_STRING)"]
             )
+        files = _files(pending)
+        chosen: str | None = None
+        if choice:
+            chosen = parsed.format or str(choice["recomendado"])
+            if chosen == "csv":
+                files, error = _stage_bronze_csv(deps, state, pending)
+                if error:
+                    return {"status": "failed", "error": error}
+            else:
+                # Asked again (e.g. blob exists) after picking CSV: both formats share
+                # the sidecar names, so they are rewritten for the parquet
+                files = _stage_bronze_parquet(deps, pending)
+            _logger(state).info("Bronze for the Front uploaded as %s", chosen)
         return {
             "pending_upload": {
                 **pending,
+                "files": files,
+                **({"formato_subido": chosen} if chosen else {}),
                 "approved": True,
                 "container": parsed.container,
                 "blob_prefix": parsed.blob_prefix.strip("/"),
@@ -435,19 +562,41 @@ def mirror_dir(deps: Dependencies, container: str, blob: str) -> Path:
     return _mirror_dir(deps, container, blob)
 
 
+def _silver_mirror(deps: Dependencies, path: str) -> Path:
+    location = blob_location(path)
+    return deps.mirror_root / (location[1] if location else path)
+
+
+def own_silver(state: CleaningState, path: str) -> bool:
+    """Whether ``path`` is the silver CSV this run wrote (its mirror is local)."""
+    silver = str(state.get("silver_file") or "")
+    return bool(silver) and path == silver
+
+
 def make_fetch_datamatch(deps: Dependencies) -> NodeFn:
     def fetch_datamatch(state: CleaningState) -> Update:
         """Done when the Datamatch result and the client base are in the local mirror
         (blobs downloaded; local files used as they are), or the download failed."""
         datamatch = dict(state.get("datamatch") or {})
+        # The addresses the person gave: metadata and the registry name these, never
+        # the local mirror the step reads (CLAUDE.md: DWH addresses only)
+        origin = {
+            name: str(datamatch.get(name) or "")
+            for name in ("datamatch_file", "clients_file", "dataplor_file")
+        }
         started = now_iso()
         sources: list[ArtifactRef] = []
         local: list[str] = []
-        for name in ("datamatch_file", "clients_file", "step_json"):
+        for name in ("datamatch_file", "clients_file", "dataplor_file", "step_json"):
             path = str(datamatch.get(name, ""))
-            if not path:  # step_json is optional
+            if not path:  # step_json is optional; dataplor_file only in entity resolution
                 continue
             location = None if deps.datasets.exists(path) else blob_location(path)
+            if name == "dataplor_file" and own_silver(state, path):
+                # Dataplor is the silver CSV this run wrote: every upload is mirrored
+                # first, so the local copy is the same file (no download)
+                path, location = str(_silver_mirror(deps, path)), None
+                datamatch[name] = path
             if location is None:
                 sources.append(deps.lineage.describe(path))
                 local.append(path)
@@ -471,7 +620,7 @@ def make_fetch_datamatch(deps: Dependencies) -> NodeFn:
             [deps.lineage.describe(path) for path in local],
             {},
         )
-        return {"datamatch": datamatch, **lineage}
+        return {"datamatch": datamatch, "datamatch_origen": origin, **lineage}
 
     return fetch_datamatch
 
@@ -493,7 +642,9 @@ def make_front_dataplor(deps: Dependencies) -> NodeFn:
                     "dame el path del resultado y el JSON de ese paso."
                 ),
                 "front_url": deps.front_url,
+                # Only the format chosen at confirm_bronze was uploaded (user, 2026-12-03)
                 "bronze_files": bronze,
+                "bronze_format": pending.get("formato_subido"),
                 # Mode 'no cleaning': the Front works on the raw Dataplor directly
                 "dataplor_file": None
                 if bronze
@@ -592,9 +743,14 @@ def make_stage_silver(deps: Dependencies) -> NodeFn:
                 df = df.filter(pl.col("es_franquicia") == "No")
                 removed = before - df.height
         country, bottler = state.get("country", ""), state.get("bottler", "")
-        # Silver has no method folder (user rule): silver/ko/<pais>/<bottler>/dataplor/<fecha>
+        # Silver has no method folder (user rule): silver/ko/<pais>/<bottler>/dataplor/<alcance>/<fecha>
         prefix = layer_prefix(
-            Layer.SILVER, country, bottler, state["run_date"], deps.dwh_path_template
+            Layer.SILVER,
+            country,
+            bottler,
+            state["run_date"],
+            deps.dwh_path_template,
+            alcance=str(state.get("alcance") or ""),
         )
         label = pdv_label(state.get("channel"), state.get("premise"))
         name = f"{label}_{folder(country)}_{folder(bottler)}_{state['run_date']}"
@@ -610,7 +766,12 @@ def make_stage_silver(deps: Dependencies) -> NodeFn:
         raw_input = summary.get("input_rows")
         input_rows = raw_input if isinstance(raw_input, int) else 0
         try:
-            written = deps.staging.write_parquet(df, local_dir / f"{name}.parquet")
+            # Silver ships one CSV (UTF-8 without BOM): the Front's Datamatch reads silver
+            # and does not accept parquet (user, 2026-12-03). The parquet is only a
+            # streaming source for the CSV writer, never uploaded.
+            with tempfile.TemporaryDirectory() as work:
+                parquet = deps.staging.write_parquet(df, Path(work) / f"{name}.parquet")
+                written = deps.staging.write_csv(parquet, local_dir / f"{name}.csv")
             qa = pipeline_qa(
                 input_rows,
                 steps,
@@ -627,12 +788,12 @@ def make_stage_silver(deps: Dependencies) -> NodeFn:
                 "error": f"QA de silver falló: {failed} ({written})",
             }
         front = state.get("front") or {}
-        destination = f"{deps.dwh_container}/{prefix}/{name}.parquet"
+        destination = f"{deps.dwh_container}/{prefix}/{name}.csv"
         metadata: dict[str, Any] = {
             "origen": str(
                 front.get("result_file") or (state.get("inputs") or {}).get("raw_csv")
             ),
-            "archivo": f"{name}.parquet",
+            "archivo": f"{name}.csv",
             "fecha": state["run_date"],
             "canal": state.get("channel"),
             "analisis": "dataplor_clean",
@@ -687,6 +848,8 @@ def make_stage_silver(deps: Dependencies) -> NodeFn:
         )
         return {
             **lineage,
+            # The Front's Datamatch input: front_datamatch points the person at it
+            "silver_file": destination,
             "pending_upload": {
                 "layer": Layer.SILVER.value,
                 "files": [written, *sidecars],
@@ -724,6 +887,7 @@ def make_stage_gold(deps: Dependencies) -> NodeFn:
             state.get("bottler", ""),
             state["run_date"],
             deps.dwh_path_template,
+            alcance=str(state.get("alcance") or ""),
         )
         return {
             "pending_upload": {
@@ -760,6 +924,7 @@ def make_stage_datamatch_step(deps: Dependencies) -> NodeFn:
             state.get("bottler", ""),
             cycle_date,
             deps.qa_process_template,
+            alcance=str(state.get("alcance") or ""),
         )
         prefix = f"{base}/{folder}"
         started = now_iso()
@@ -782,12 +947,13 @@ def make_stage_datamatch_step(deps: Dependencies) -> NodeFn:
             deps,
             state,
             f"datamatch_{folder}",
-            f"Datamatch {folder}: base de clientes sin los encontrados",
+            f"Datamatch {folder}: base .c ({result.summary.get('lado_c')}) sin las filas con match",
             started,
             # The client base is described (hash, size), its rows never logged
             [
                 deps.lineage.describe(inputs.datamatch_file),
                 deps.lineage.describe(inputs.clients_file),
+                *([deps.lineage.describe(inputs.dataplor_file)] if inputs.dataplor_file else []),
             ],
             # The step's _qa.html is itself the QA sidecar: it gets no metadata of its own
             [
@@ -797,6 +963,10 @@ def make_stage_datamatch_step(deps: Dependencies) -> NodeFn:
             ],
             {k: v for k, v in result.summary.items() if not k.endswith("_file")},
         )
+        origin = state.get("datamatch_origen") or {}
+        for key, value in origin.items():
+            if value and key in result.summary:
+                result.summary[key] = value
         sidecars = [str(s) for s in lineage.get("sidecars", [])]
         step_dir = (deps.mirror_root / prefix).resolve()
         produced = [*result.files, *sidecars]
@@ -824,9 +994,11 @@ def make_stage_datamatch_step(deps: Dependencies) -> NodeFn:
                 "qa": {
                     k: result.summary[k]
                     for k in (
-                        "clientes_inicio",
-                        "clientes_con_match",
-                        "clientes_restantes",
+                        "modo",
+                        "lado_c",
+                        "c_inicio",
+                        "c_con_match",
+                        "c_restantes",
                         "pct_encontrado",
                         "umbral_limpieza",
                         "cuadra",
@@ -846,24 +1018,32 @@ def make_stage_datamatch_step(deps: Dependencies) -> NodeFn:
 
 def make_next_datamatch_step(deps: Dependencies) -> NodeFn:
     def next_datamatch_step(state: CleaningState) -> Update:
-        """HITL. Done when the person asked for another Datamatch step (the new client
-        base becomes its default) or said the loop is done (prospecting continues)."""
+        """HITL. Done when the person asked for another Datamatch step (the new .c base
+        becomes its default) or said the loop is done (prospecting continues)."""
         pending = state.get("pending_upload") or {}
         history = state.get("datamatch_history") or []
         last = dict(history[-1]) if history else {}
-        new_clients = (
+        previous = state.get("datamatch") or {}
+        mode = str(previous.get("modo") or ITERATION)
+        new_base = (
             f"{pending.get('container')}/{pending.get('blob_prefix')}/"
-            f"{last.get('nuevo_client_bottler', '')}"
+            f"{last.get('nueva_base_c') or last.get('nuevo_client_bottler', '')}"
         )
         answer = interrupt(
             {
                 "kind": "datamatch_loop",
                 "question": (
-                    "¿Corres otro paso de Datamatch en el Front con el nuevo client "
-                    "bottler, o ya estamos y seguimos con la prospección?"
+                    "Con Dataplor en .c el Datamatch ya resuelve la prospección: los "
+                    "puntos sin match son los prospectos. ¿Seguimos con la prospección "
+                    '({"done": true}) o corres un paso extra en el Front con otros '
+                    "parámetros sobre los puntos Dataplor sin match (nueva base .c)?"
+                    if dataplor_in_c(mode)
+                    else "¿Corres otro paso de Datamatch en el Front con la nueva base .c "
+                    f"({side_labels(mode)['c']} sin match), o ya estamos y seguimos?"
                 ),
+                "modo": mode,
                 "front_url": deps.front_url,
-                "new_clients_file": new_clients,
+                "new_c_file": new_base,
                 "last_step": last,
                 "steps": len(history),
                 "answer_format": {"done": False},
@@ -876,13 +1056,18 @@ def make_next_datamatch_step(deps: Dependencies) -> NodeFn:
         if parsed.done:
             _logger(state).info("Datamatch loop done after %d step(s)", len(history))
             return {"datamatch_loop_done": True, "note": parsed.note, **_ok()}
-        previous = state.get("datamatch") or {}
+        # Next Front step: the reduced .c base is the default, result and JSON are new;
+        # the mode does not change inside a cycle
+        dataplor_c = dataplor_in_c(mode)
         return {
             "datamatch_loop_done": False,
-            # Next Front step: the reduced base is the default, result and JSON are new
             "datamatch": {
+                "modo": mode,
                 "client_name": previous.get("client_name", ""),
-                "clients_file": new_clients,
+                "clients_file": previous.get("clients_file", "")
+                if dataplor_c
+                else new_base,
+                "dataplor_file": new_base if dataplor_c else "",
                 "datamatch_file": "",
                 "step_json": "",
             },
@@ -900,6 +1085,7 @@ def loop_match_files(deps: Dependencies, state: CleaningState) -> list[str]:
         state.get("bottler", ""),
         str(state.get("qa_process_date", "")),
         deps.qa_process_template,
+        alcance=str(state.get("alcance") or ""),
     )
     client = str((state.get("datamatch") or {}).get("client_name", "")).lower()
     return [
@@ -952,6 +1138,7 @@ def _prospects_report(
             known_step=step,
             lodging_rentals=dict(result.lodging_rentals),
             upstream=upstream_of(state),
+            formats=report_formats(state),
         )
     except (RuntimeError, OSError, ValueError, KeyError) as exc:
         _logger(state).warning("Executive report with Datamatch failed: %s", exc)
@@ -971,6 +1158,7 @@ def _close_cycle_report(
         state.get("bottler", ""),
         str(state.get("qa_process_date", "")),
         deps.qa_process_template,
+        alcance=str(state.get("alcance") or ""),
     )
     client = str((state.get("datamatch") or {}).get("client_name", ""))
     try:
@@ -1031,7 +1219,12 @@ def make_stage_prospects(deps: Dependencies) -> NodeFn:
         today = datetime.now().strftime("%Y%m%d")  # gold uses the current date (user)
         country, bottler = state.get("country", ""), state.get("bottler", "")
         prefix = layer_prefix(
-            Layer.GOLD, country, bottler, today, deps.prospects_template
+            Layer.GOLD,
+            country,
+            bottler,
+            today,
+            deps.prospects_template,
+            alcance=str(state.get("alcance") or ""),
         )
         label = pdv_label(state.get("channel"), state.get("premise"))
         name = f"prospects_{label}_{folder(country)}_{folder(bottler)}_{today}"

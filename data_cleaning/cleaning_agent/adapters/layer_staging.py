@@ -64,6 +64,16 @@ class FileLayerStaging:
         df.write_parquet(target, compression="snappy")
         return str(target)
 
+    def write_csv(self, source: str, target: Path) -> str:
+        """Parquet -> CSV for the Front: comma, UTF-8 WITHOUT BOM (a BOM would stick to
+        the first column name), streamed so a big bronze is never loaded whole."""
+        target.parent.mkdir(parents=True, exist_ok=True)
+        pl.scan_parquet(source).sink_csv(target, include_bom=False)
+        return str(target)
+
+    def file_size(self, path: str) -> int:
+        return Path(path).stat().st_size
+
     def list_files(self, directory: Path) -> list[str]:
         """Files of one mirror folder: what the person validates is what gets uploaded."""
         if not directory.is_dir():

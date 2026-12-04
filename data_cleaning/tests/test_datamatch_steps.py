@@ -26,7 +26,7 @@ from cleaning_agent.domain.datamatch_steps import (
     match_quality,
     matched_rows,
     prospects_qa,
-    remaining_clients,
+    remaining_c_rows,
     rows_in_base,
     score_bins,
     step_folder,
@@ -67,7 +67,7 @@ def test_only_scores_strictly_above_the_threshold_are_matches():
     matched = matched_rows(DATAMATCH, "total_score", 0.5)
 
     assert matched["id.c"].to_list() == ["c1", "c4"]  # 0.50 is not "mayor 0.5"
-    kept = remaining_clients(CLIENTS, "pos_id", matched["id.c"])
+    kept = remaining_c_rows(CLIENTS, "pos_id", matched["id.c"])
     assert kept["pos_id"].to_list() == ["c2", "c3"]
     summary = step_summary(CLIENTS.height, matched, kept.height, "total_score", 0.5)
     assert summary["cuadra"] and summary["pct_encontrado"] == 50.0
@@ -102,6 +102,7 @@ def step_inputs(tmp_path: Path) -> DatamatchInputs:
     )
     return DatamatchInputs(
         datamatch_file="final_output.csv",
+        modo="iteracion",
         clients_file="clientes.csv",
         client_name="andina",
         step_json="paso1.json",
@@ -175,8 +176,8 @@ def test_front_run_with_an_older_base_stops_the_step_unless_filtered(
     filtered = step_inputs.model_copy(update={"filtrar_a_base": True})
     result = steps.run(filtered, tmp_path / "b", tmp_path / "rb", "paso1", 0.5, [], "c")
 
-    assert result.summary["cuadra"] and result.summary["clientes_con_match"] == 1
-    assert result.summary["clientes_fuera_de_base"] == 1
+    assert result.summary["cuadra"] and result.summary["c_con_match"] == 1
+    assert result.summary["c_fuera_de_base"] == 1
     assert any("otra base" in a for a in result.summary["calidad"]["alertas"])
 
 
@@ -185,7 +186,7 @@ def test_missing_client_id_column_stops_the_step(
 ):
     CLIENTS.rename({"pos_id": "ID"}).write_csv(tmp_path / "clientes.csv")
 
-    with pytest.raises(DatamatchStepError, match="client base has no column"):
+    with pytest.raises(DatamatchStepError, match=r"\.c base \(clientes del bottler\) has no column"):
         FileDatamatchSteps(tmp_path, BRAND).run(
             step_inputs, tmp_path / "out", tmp_path, "paso1", 0.5, [], "cid-1"
         )
@@ -204,7 +205,7 @@ def test_second_step_rewrites_one_cycle_report_with_both_steps(
     second_inputs = step_inputs.model_copy(
         update={
             "datamatch_file": "final_output_2.csv",
-            "clients_file": first.clients_file,
+            "clients_file": first.c_file,
             "step_json": "",
         }
     )
@@ -219,8 +220,8 @@ def test_second_step_rewrites_one_cycle_report_with_both_steps(
         == root / "qa_process_report_andina.xlsx"
     )
     assert (
-        second.summary["clientes_inicio"] == 2
-        and second.summary["clientes_restantes"] == 1
+        second.summary["c_inicio"] == 2
+        and second.summary["c_restantes"] == 1
     )
     wb = load_workbook(root / "qa_process_report_andina.xlsx")
     steps_in_history = [
@@ -331,7 +332,7 @@ def test_match_quality_flags_a_dataplor_point_given_to_two_clients():
     )
     assert distance is not None and round(distance[1]) == 111
     quality = match_quality(matched, distance, "id.c", "id.o", "total_score", 0.5)
-    assert quality["dataplor_repetidos"] == 1 and not quality["qa_ok"]
+    assert quality["o_repetidos"] == 1 and not quality["qa_ok"]
     assert match_distance_m(matched.drop("latitude.o"), "a", "b", "c", "d") is None
 
 
@@ -390,6 +391,7 @@ def test_step_with_distance_rule_shows_it_in_the_reports(tmp_path: Path):
     pl.DataFrame({"pos_id": ["c1", "c2", "c3"]}).write_csv(tmp_path / "clientes.csv")
     inputs = DatamatchInputs(
         datamatch_file="final_output.csv",
+        modo="iteracion",
         clients_file="clientes.csv",
         client_name="andina",
         distancia_match_m=25,
@@ -398,10 +400,10 @@ def test_step_with_distance_rule_shows_it_in_the_reports(tmp_path: Path):
     result = FileDatamatchSteps(tmp_path, BRAND).run(
         inputs, out, tmp_path, "paso2", 0.6, [], "cid"
     )
-    assert result.summary["clientes_restantes"] == 1
+    assert result.summary["c_restantes"] == 1
     assert result.summary["con_match_por_distancia"] == 1
     qa = (out / "datamatch_andina_paso2_qa.html").read_text(encoding="utf-8")
-    assert "regla de distancia" in qa and "¿Por qué regla salió cada cliente?" in qa
+    assert "regla de distancia" in qa and "¿Por qué regla salió cada fila .c?" in qa
     page = (out / "datamatch_andina_paso2_umbral.html").read_text(encoding="utf-8")
     assert "Regla de distancia activa" in page
     cells = [
@@ -427,6 +429,7 @@ def test_distance_only_step_ignores_the_score_and_says_why(tmp_path: Path):
     pl.DataFrame({"pos_id": ["c1", "c2", "c3"]}).write_csv(tmp_path / "clientes.csv")
     inputs = DatamatchInputs(
         datamatch_file="final_output.csv",
+        modo="iteracion",
         clients_file="clientes.csv",
         client_name="andina",
         distancia_match_m=25,
@@ -436,7 +439,7 @@ def test_distance_only_step_ignores_the_score_and_says_why(tmp_path: Path):
     result = FileDatamatchSteps(tmp_path, BRAND).run(
         inputs, out, tmp_path, "paso2", 0.6, [], "cid"
     )
-    assert result.summary["clientes_con_match"] == 1  # c1 scores 0.70 but is far
+    assert result.summary["c_con_match"] == 1  # c1 scores 0.70 but is far
     assert result.summary["solo_distancia"] is True
     matches = pl.read_csv(out / "datamatch_matches_andina_paso2.csv", infer_schema=False, separator=",")
     assert matches["id.c"].to_list() == ["c2"]
@@ -681,8 +684,151 @@ def test_cycle_excel_closes_with_the_rented_flats(
     assert rows.index(heading) < rows.index(closing)
     final = next(r for r in rows if any("Prospectos finales" in str(v) for v in r))
     assert 40 in final
-    assert any("siguen sin su punto Dataplor" in str(v) for r in rows for v in r)
+    assert any("(.c) que siguen sin match" in str(v) for r in rows for v in r)
 
 
 def test_cycle_excel_is_not_rebuilt_without_steps(tmp_path: Path):
     assert FileDatamatchSteps(tmp_path, BRAND).close_cycle_report(tmp_path, "x", [], 1, 1) == []
+
+
+# Entity resolution (user, 2026-12-03): Dataplor in .c, the bottler's clients in .o.
+# Synthetic data only. Two Dataplor points that are the same outlet written twice take
+# the same client: both leave the prospects, which is what the method wants.
+DATAPLOR_C = pl.DataFrame(
+    {
+        "dataplor_id": ["d1", "d2", "d3", "d4"],
+        "name": ["Pizza Ficticia", "Piza Ficticia", "Tienda Nueva", "Farmacia Nueva"],
+    }
+)
+ER_DATAMATCH = pl.DataFrame(
+    {
+        "id.c": ["d1", "d2", "d3", "d4"],
+        "id.o": ["c1", "c1", "c2", None],
+        "total_score": ["0.91", "0.87", "0.28", None],
+    }
+)
+
+
+def _er_inputs(tmp_path: Path, client_path: str = "silver/x/dataplor.csv") -> DatamatchInputs:
+    ER_DATAMATCH.write_csv(tmp_path / "final_output.csv")
+    DATAPLOR_C.write_csv(tmp_path / "dataplor.csv")
+    CLIENTS.write_csv(tmp_path / "clientes.csv")
+    (tmp_path / "paso1.json").write_text(
+        json.dumps(
+            {
+                "client": {"file_path": client_path, "columns": {"id": "dataplor_id"}},
+                "options": {"file_path": "silver/x/clientes.csv", "columns": {"id": "pos_id"}},
+                "parameters": {"threshold": 0.3},
+            }
+        ),
+        encoding="utf-8",
+    )
+    return DatamatchInputs(
+        datamatch_file="final_output.csv",
+        clients_file="clientes.csv",
+        dataplor_file="dataplor.csv",
+        client_name="femsa",
+        step_json="paso1.json",
+    )
+
+
+def test_entity_resolution_is_the_default_mode():
+    inputs = DatamatchInputs(datamatch_file="a.csv", clients_file="b.csv", client_name="x")
+    assert inputs.modo == "entity_resolution"
+
+
+def test_entity_resolution_keeps_the_dataplor_points_without_match(tmp_path: Path):
+    out = tmp_path / "qa_process/paso1"
+
+    result = FileDatamatchSteps(tmp_path, BRAND).run(
+        _er_inputs(tmp_path), out, out.parent, "paso1", 0.5, [], "cid-1"
+    )
+
+    # The Front's threshold (0.3) decides, not the config's 0.5
+    assert result.summary["umbral_limpieza"] == 0.3
+    assert result.summary["lado_c"] == "dataplor"
+    assert (result.summary["c_inicio"], result.summary["c_con_match"]) == (4, 2)
+    # One client served both spellings of the same outlet: counted once
+    assert result.summary["clientes_con_match_acumulado"] == 1
+    left = pl.read_csv(out / "dataplor_restante_femsa_paso1.csv", infer_schema=False)
+    assert left["dataplor_id"].to_list() == ["d3", "d4"]
+
+    prospects = FileDatamatchSteps(tmp_path, BRAND).build_prospects(
+        "dataplor.csv", [str(out / "datamatch_matches_femsa_paso1.csv")], tmp_path / "p.csv"
+    )
+    kept = pl.read_csv(tmp_path / "p.csv", infer_schema=False)
+    assert kept["dataplor_id"].to_list() == ["d3", "d4"] and prospects.known_ids == 2
+
+
+def test_a_step_json_with_the_sides_of_another_mode_stops_the_step(tmp_path: Path):
+    # The Front put the client base in .c: that is not entity resolution
+    inputs = _er_inputs(tmp_path, client_path="silver/x/clientes.csv")
+
+    with pytest.raises(ValueError, match="other side"):
+        FileDatamatchSteps(tmp_path, BRAND).run(
+            inputs, tmp_path / "s", tmp_path, "paso1", 0.5, [], "cid-1"
+        )
+
+
+def test_prospects_read_match_files_written_before_dataplor_id(tmp_path: Path):
+    DATAPLOR_C.write_csv(tmp_path / "dataplor.csv")
+    pl.DataFrame({"id.c": ["c1"], "id.o": ["d2"]}).write_csv(tmp_path / "old.csv")
+
+    FileDatamatchSteps(tmp_path, BRAND).build_prospects(
+        "dataplor.csv", ["old.csv"], tmp_path / "p.csv"
+    )
+
+    kept = pl.read_csv(tmp_path / "p.csv", infer_schema=False)
+    assert "d2" not in kept["dataplor_id"].to_list()
+
+
+def test_step_counts_read_the_keys_of_older_runs():
+    from cleaning_agent.domain.datamatch_steps import step_count
+
+    assert step_count({"clientes_restantes": 7}, "restantes") == 7
+    assert step_count({"c_restantes": 3, "clientes_restantes": 7}, "restantes") == 3
+
+
+def test_the_uploaded_step_json_leaves_out_the_person_in_charge(
+    tmp_path: Path, step_inputs: DatamatchInputs
+):
+    out = tmp_path / "qa_process/paso1"
+
+    FileDatamatchSteps(tmp_path, BRAND).run(step_inputs, out, out.parent, "paso1", 0.5, [], "c")
+
+    copied = json.loads((out / "paso1.json").read_text(encoding="utf-8"))
+    assert "slack" not in copied and copied["parameters"] == {"threshold": 0.54}
+
+
+def test_the_uploaded_step_qa_carries_no_local_path(tmp_path: Path):
+    out = tmp_path / "qa_process/paso1"
+
+    FileDatamatchSteps(tmp_path, BRAND).run(
+        _er_inputs(tmp_path), out, out.parent, "paso1", 0.5, [], "cid-1"
+    )
+
+    qa = (out / "datamatch_femsa_paso1_qa.html").read_text(encoding="utf-8")
+    assert str(tmp_path) not in qa and "final_output.csv" not in qa
+
+
+def test_a_reviewed_match_can_be_rejected_and_stays_without_match(tmp_path: Path):
+    inputs = _er_inputs(tmp_path).model_copy(update={"rechazar_matches": ["d2"]})
+    out = tmp_path / "qa_process/paso1"
+
+    result = FileDatamatchSteps(tmp_path, BRAND).run(
+        inputs, out, out.parent, "paso1", 0.5, [], "cid-1"
+    )
+
+    assert (result.summary["c_con_match"], result.summary["c_restantes"]) == (1, 3)
+    assert result.summary["matches_rechazados"] == ["d2"] and result.summary["cuadra"]
+    left = pl.read_csv(out / "dataplor_restante_femsa_paso1.csv", infer_schema=False)
+    assert left["dataplor_id"].to_list() == ["d2", "d3", "d4"]
+
+
+def test_rejecting_an_id_that_is_not_a_match_stops_the_step(tmp_path: Path):
+    inputs = _er_inputs(tmp_path).model_copy(update={"rechazar_matches": ["d4"]})
+
+    with pytest.raises(DatamatchStepError, match="not matches of this step"):
+        FileDatamatchSteps(tmp_path, BRAND).run(
+            inputs, tmp_path / "s", tmp_path, "paso1", 0.5, [], "cid-1"
+        )

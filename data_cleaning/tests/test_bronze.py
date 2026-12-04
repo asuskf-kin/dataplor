@@ -20,9 +20,11 @@ BRAND = KinBrand(PROJECT_ROOT / ".claude/skills/brand-guidelines-kin/assets")
 
 
 def _to_bronze(
-    mode: str, storage: FakeStorage | None = None
+    mode: str, storage: FakeStorage | None = None, parquet_bytes: int | None = None
 ) -> tuple[Any, Any, dict[str, Any]]:
     deps, *_ = make_deps(storage=storage)
+    if parquet_bytes is not None:
+        deps.staging.size_bytes = parquet_bytes
     app = build_graph(deps).compile(checkpointer=InMemorySaver())
     begin(app, "t1", mode)
     run_resume(app, "t1", {})
@@ -39,7 +41,7 @@ def test_prefilter_output_is_staged_for_bronze_with_qa(mode, method):
 
     pending = view["interrupt"]
     run_date = deps.staging.metadata[0]["fecha"]
-    prefix = f"bronze/ko/mx/femsa/dataplor/{run_date}/{method}"
+    prefix = f"bronze/ko/mx/femsa/dataplor/coyoacan_nocturnos/{run_date}/{method}"
     name = f"dataplor_{method}_mx_femsa_{run_date}"
     assert pending["kind"] == "confirm_layer_upload" and pending["layer"] == "bronze"
     assert pending["defaults"] == {
@@ -83,6 +85,76 @@ def test_approved_bronze_is_uploaded_then_the_person_goes_to_the_front():
         == steps["upload_bronze"]
         == "done"
     )
+
+
+def test_bronze_asks_the_format_and_recommends_csv():
+    _, _, view = _to_bronze("clientes_bottler")
+
+    formato = view["interrupt"]["formato"]
+    assert formato["opciones"] == ["csv", "parquet"]
+    assert formato["recomendado"] == "csv"
+    assert "TypeError" in formato["aviso_front"]
+    assert view["interrupt"]["answer_format"]["format"] == "csv"
+
+
+def test_bronze_uploads_only_the_csv_by_default_and_hands_it_to_the_front():
+    storage = FakeStorage()
+    app, deps, _ = _to_bronze("clientes_bottler", storage)
+
+    view = run_resume(app, "t1", {"approved": True})
+
+    uploaded = [Path(f).name for f in storage.uploads[0][0]]
+    assert uploaded[0].endswith(".csv") and len(uploaded) == 3
+    assert not any(n.endswith(".parquet") for b in storage.uploads for n in b[0])
+    assert all(len(b[0]) == 3 for b in storage.uploads)  # the raw-folder copy too
+    meta = deps.staging.metadata[-1]
+    assert meta["archivo"].endswith(".csv") and meta["destinos"][0].endswith(".csv")
+    assert view["interrupt"]["bronze_files"][0].endswith(".csv")
+    assert view["interrupt"]["bronze_format"] == "csv"
+
+
+def test_bronze_can_be_uploaded_as_parquet_when_the_person_picks_it():
+    storage = FakeStorage()
+    app, deps, _ = _to_bronze("clientes_bottler", storage)
+
+    view = run_resume(app, "t1", {"approved": True, "format": "parquet"})
+
+    assert Path(storage.uploads[0][0][0]).name.endswith(".parquet")
+    assert deps.staging.csv_written == []  # no CSV written, nothing uploaded twice
+    assert view["interrupt"]["bronze_format"] == "parquet"
+
+
+def test_a_very_heavy_bronze_recommends_parquet():
+    storage = FakeStorage()
+    # 300 MB of parquet ~ 1.5 GB of CSV: above the 1 GB default
+    app, deps, view = _to_bronze("clientes_bottler", storage, 300 * 2**20)
+
+    assert view["interrupt"]["formato"]["recomendado"] == "parquet"
+    assert "muy pesado" in view["interrupt"]["formato"]["motivo"]
+    run_resume(app, "t1", {"approved": True})
+    assert Path(storage.uploads[0][0][0]).name.endswith(".parquet")
+    assert deps.staging.csv_written == []
+
+
+def test_recommend_bronze_format_by_estimated_csv_size():
+    from cleaning_agent.domain.warehouse import recommend_bronze_format
+
+    assert recommend_bronze_format(2 * 2**20, 1024) == ("csv", 10.0)
+    assert recommend_bronze_format(300 * 2**20, 1024) == ("parquet", 1500.0)
+
+
+def test_bronze_csv_is_utf8_without_bom_and_keeps_the_rows(tmp_path: Path):
+    import polars as pl
+
+    parquet = tmp_path / "x.parquet"
+    pl.DataFrame({"name": ["Cantina Ñandú", "Bar"], "latitude": ["19.3", "19.4"]}).write_parquet(parquet)
+
+    target = FileLayerStaging(BRAND).write_csv(str(parquet), tmp_path / "out" / "x.csv")
+
+    raw = Path(target).read_bytes()
+    assert not raw.startswith(b"\xef\xbb\xbf")
+    assert raw.decode("utf-8").splitlines()[0] == "name,latitude"
+    assert FileLayerStaging(BRAND).count_rows(target) == 2
 
 
 def test_declined_bronze_stops_with_everything_in_the_local_mirror():
@@ -246,7 +318,7 @@ def test_failed_qa_stops_before_uploading():
 def test_existing_blob_is_only_replaced_with_explicit_permission():
     storage = FakeStorage()
     app, _, view = _to_bronze("geojson", storage)
-    name = Path(view["interrupt"]["files"][0]).name
+    name = Path(view["interrupt"]["files"][0]).name.removesuffix(".parquet") + ".csv"
     storage.existing = [name]
 
     view = run_resume(app, "t1", {"approved": True})
@@ -258,6 +330,19 @@ def test_existing_blob_is_only_replaced_with_explicit_permission():
 
     assert len(storage.uploads) == 1
     assert view["interrupt"]["kind"] == "front_dataplor"
+
+
+def test_switching_to_parquet_after_a_csv_conflict_uploads_the_parquet():
+    storage = FakeStorage()
+    app, deps, view = _to_bronze("geojson", storage)
+    storage.existing = [Path(view["interrupt"]["files"][0]).stem + ".csv"]
+
+    run_resume(app, "t1", {"approved": True})  # CSV exists -> asked again
+    view = run_resume(app, "t1", {"approved": True, "format": "parquet"})
+
+    assert [Path(f).suffix for f in storage.uploads[0][0]] == [".parquet", ".json", ".html"]
+    assert deps.staging.metadata[-1]["archivo"].endswith(".parquet")
+    assert view["interrupt"]["bronze_format"] == "parquet"
 
 
 def test_csv_is_converted_to_parquet_in_the_mirror(tmp_path: Path):

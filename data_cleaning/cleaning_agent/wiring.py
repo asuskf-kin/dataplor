@@ -115,6 +115,9 @@ def default_dependencies() -> Dependencies:
         modules_for=partial(catalog_for, nightlife=NIGHTLIFE_SETTINGS),
         raw_container=str(RAW_SETTINGS["container"]),
         front_container=str(RAW_SETTINGS["front_container"]),
+        bronze_parquet_above_csv_mb=float(
+            str(RAW_SETTINGS["bronze_parquet_above_csv_mb"])
+        ),
         raw_local_dir=PROJECT_ROOT / str(RAW_SETTINGS["local_dir"]),
         staging=FileLayerStaging(brand, dwh_paths()),
         gold_package=FileGoldPackage(
@@ -139,13 +142,13 @@ def default_dependencies() -> Dependencies:
         qa_process_template=str(
             DATAMATCH_SETTINGS.get(
                 "qa_process_template",
-                "{layer}/ko/{pais}/{bottler}/data_match_process/qa_process/{fecha}",
+                "{layer}/ko/{pais}/{bottler}/data_match_process/qa_process/{alcance}/{fecha}",
             )
         ),
         prospects_template=str(
             DATAMATCH_SETTINGS.get(
                 "prospects_template",
-                "{layer}/ko/{pais}/{bottler}/prospecting-data/{fecha}",
+                "{layer}/ko/{pais}/{bottler}/prospection/{alcance}/{fecha}",
             )
         ),
         priorizacion_base_config=str(

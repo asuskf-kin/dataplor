@@ -1,8 +1,8 @@
 """On-brand ``_qa.html`` of one Datamatch step (user, 2026-11-23: "construyelo para cada paso").
 
 The page answers what a reviewer needs before approving the silver upload: how many
-clients found their Dataplor point, how close and with what text evidence, whether a
-Dataplor point went to two clients, the cycle so far and the Front parameters used.
+.c rows found their match in .o, how close and with what text evidence, whether an .o
+went to two .c rows, the cycle so far and the Front parameters used.
 Only counts and parameters: no client name, address, coordinate or person in charge.
 Offline: fonts, tokens and logo are embedded, no script and no network.
 """
@@ -12,6 +12,7 @@ from typing import Any
 
 from cleaning_agent.adapters.brand import LOGO_FORMAL_LIGHT, PAGE_CSS, KinBrand
 from cleaning_agent.adapters.qa_html import QA_CSS, bars, esc, table
+from cleaning_agent.domain.datamatch_steps import CLIENTS_LABEL, ITERATION, step_count
 
 
 def _stat(label: str, value: str) -> str:
@@ -40,9 +41,22 @@ def _param_rows(params: dict[str, Any], private: set[str]) -> list[tuple[str, st
     return rows
 
 
+def _left_sentence(mode: str, left: int) -> str:
+    """What the rows without a match mean in this mode (user, 2026-12-03)."""
+    if mode == "entity_resolution":
+        return (
+            f"Los {left:,} puntos de Dataplor sin match son candidatos a prospecto: ningún "
+            "cliente del bottler se les parece. Con Dataplor en .c no hace falta otro paso."
+        )
+    return (
+        f"Las filas con match salen de la base y un paso siguiente solo busca a las {left:,} "
+        "que faltan."
+    )
+
+
 def step_qa_html(
     brand: KinBrand,
-    client: str,
+    bottler: str,
     step: dict[str, Any],
     history: list[dict[str, Any]],
     quality: dict[str, Any],
@@ -52,14 +66,18 @@ def step_qa_html(
     private_keys: set[str],
 ) -> str:
     paso, threshold = step["paso"], step["umbral_limpieza"]
-    found, start = int(step["clientes_con_match"]), int(step["clientes_inicio"])
-    original = int(history[0]["clientes_inicio"]) if history else start
-    found_total = sum(int(h["clientes_con_match"]) for h in history)
+    # What each side holds this run (steps before 2026-12-03: clients in .c, Dataplor in .o)
+    side_c = str(step.get("lado_c") or CLIENTS_LABEL)
+    side_o = str(step.get("lado_o") or "dataplor")
+    mode = str(step.get("modo") or ITERATION)
+    found, start = step_count(step, "con_match"), step_count(step, "inicio")
+    original = step_count(history[0], "inicio") if history else start
+    found_total = sum(step_count(h, "con_match") for h in history)
     checks = [
         {
             "check": "Los conteos cuadran (inicio = con match + quedan)",
             "ok": bool(step["cuadra"]),
-            "detail": f"{start:,} = {found:,} + {int(step['clientes_restantes']):,}",
+            "detail": f"{start:,} = {found:,} + {step_count(step, 'restantes'):,}",
         },
         *quality["checks"],
     ]
@@ -67,9 +85,9 @@ def step_qa_html(
     stats = "".join(
         _stat(k, v)
         for k, v in (
-            ("Clientes del paso", f"{start:,}"),
+            (f"{side_c.capitalize()} del paso (.c)", f"{start:,}"),
             ("Con match", f"{found:,}"),
-            ("Quedan", f"{int(step['clientes_restantes']):,}"),
+            ("Quedan", f"{step_count(step, 'restantes'):,}"),
             ("Acumulado", f"{round(100 * found_total / original, 1) if original else 0}%"),
         )
     )
@@ -80,20 +98,20 @@ def step_qa_html(
     alerts = "".join(f'<p class="alert">{esc(a)}</p>' for a in quality["alertas"])
     max_distance = step.get("distancia_match_m")
     rule_text = (
-        f" o si su candidato Dataplor está a {max_distance:g} m o menos (regla de distancia)"
+        f" o si su candidato .o está a {max_distance:g} m o menos (regla de distancia)"
         if max_distance is not None
         else ""
     )
     rule_sentence = (
-        f"En este paso un cliente cuenta como encontrado solo si su candidato Dataplor está "
+        f"En este paso una fila .c cuenta con match solo si su candidato .o está "
         f"a {max_distance:g} m o menos; el total_score no decide."
         if step.get("solo_distancia") and max_distance is not None
-        else f"Un cliente cuenta como encontrado si su total_score del Front es mayor que "
+        else f"Una fila .c ({side_c}) tiene match si su total_score del Front es mayor que "
         f"{threshold}{rule_text}."
     )
     rules = [(k, int(v)) for k, v in (quality.get("por_regla") or {}).items()]
     rule_card = (
-        f'<section class="card"><h2>¿Por qué regla salió cada cliente?</h2>'
+        f'<section class="card"><h2>¿Por qué regla salió cada fila .c?</h2>'
         f"<p>score: total_score &gt; {esc(threshold)} · distancia: candidato a "
         f"{max_distance:g} m o menos aunque su score no llegue.</p>{bars(rules, found)}</section>"
         if max_distance is not None
@@ -103,15 +121,21 @@ def step_qa_html(
         (
             h["paso"],
             h["fecha"],
-            f"{int(h['clientes_inicio']):,}",
-            f"{int(h['clientes_con_match']):,}",
-            f"{int(h['clientes_restantes']):,}",
+            f"{step_count(h, 'inicio'):,}",
+            f"{step_count(h, 'con_match'):,}",
+            f"{step_count(h, 'restantes'):,}",
             f"{h['pct_encontrado']}%",
             h.get("umbral_front") or "—",
         )
         for h in history
     ]
-    meta = {k: v for k, v in step.items() if k != "calidad"}
+    # The page is uploaded: the step's file paths are local mirror paths (they would carry
+    # this machine's user folder), so they stay out; the sidecars name the DWH addresses
+    meta = {
+        k: v
+        for k, v in step.items()
+        if k != "calidad" and not k.endswith("_file") and k != "umbral_html"
+    }
     return f"""<!doctype html>
 <html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -119,10 +143,9 @@ def step_qa_html(
 <style>{brand.head_css}{PAGE_CSS}{QA_CSS}</style></head><body><div class="page">
 <div class="top">{brand.logo(LOGO_FORMAL_LIGHT)}<span class="ka-site">kinanalytics.com</span></div>
 <section class="band">
-<p class="eyebrow">Silver · Datamatch · {esc(client)} · {esc(paso)}</p>
-<h1>{step['pct_encontrado']}% de los clientes del paso ya tienen su punto Dataplor</h1>
-<p class="sub">{esc(rule_sentence)} Sale de la base y el siguiente paso solo busca a los
-{int(step['clientes_restantes']):,} que faltan.</p>
+<p class="eyebrow">Silver · Datamatch · {esc(bottler)} · {esc(paso)} · modo {esc(mode)}</p>
+<h1>{step['pct_encontrado']}% de {esc(side_c)} (.c) tiene match en {esc(side_o)} (.o)</h1>
+<p class="sub">{esc(rule_sentence)} {esc(_left_sentence(mode, step_count(step, 'restantes')))}</p>
 </section>
 <div class="stats">{stats}</div>
 <section class="card"><h2>QA <span class="pill {'ok' if ok else 'fail'}">{'OK' if ok else 'FALLA'}</span></h2>
@@ -130,7 +153,7 @@ def step_qa_html(
 {alerts}</section>
 {rule_card}
 <section class="card"><h2>¿Qué tan cerca está cada match?</h2>
-<p>Distancia real entre el cliente y su punto Dataplor{f' · mediana {median:,.0f} m' if median is not None else ''}.
+<p>Distancia real entre cada fila .c y su candidato .o{f' · mediana {median:,.0f} m' if median is not None else ''}.
 El Front da puntaje de distancia hasta ~250 m.</p>
 {bars(distances, found) if distances else '<p>El resultado del Front no trae coordenadas.</p>'}</section>
 <section class="card"><h2>¿Con qué evidencia de texto?</h2>

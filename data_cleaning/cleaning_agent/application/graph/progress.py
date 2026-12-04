@@ -173,8 +173,16 @@ def step_view(
     return view
 
 
-def progress_markdown(thread_id: str, status: str, steps: list[dict[str, Any]]) -> str:
-    """Human-readable progress file (handoff between sessions lives in the repo)."""
+def progress_markdown(
+    thread_id: str,
+    status: str,
+    steps: list[dict[str, Any]],
+    alerts: list[str] | None = None,
+) -> str:
+    """Human-readable progress file (handoff between sessions lives in the repo).
+
+    ``alerts`` (e.g. a run without Datamatch) go on top, before the step table, so
+    whoever picks the run up sees them first."""
     icons = {
         "done": "✅",
         "waiting_for_human": "⏸️",
@@ -192,6 +200,7 @@ def progress_markdown(thread_id: str, status: str, steps: list[dict[str, Any]]) 
         "",
         f"Estado general: **{status}**",
         "",
+        *(f"> ⚠️ **{alert}**\n" for alert in alerts or []),
         "| | Paso | Estado | Inicio | Fin | Detalle |",
         "|---|---|---|---|---|---|",
     ]

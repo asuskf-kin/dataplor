@@ -44,11 +44,16 @@ calls in the code. One cycle, for one country and bottler:
 
 ```
 intake* → ¿limpiar?* → pre-filter (GeoJSON / clients) → bronze* → Front (Dataplor)* → patterns*
-  → cleaning modules 1-6 → franchise review* → silver* (cleaned parquet + reports) → gold* (executive Excel)
+  → cleaning modules 1-6 → franchise review* → silver* (cleaned CSV for Datamatch + reports) → gold* (executive Excel)
   → Datamatch loop* (Front step → drop matched clients → silver qa_process → again?)
   → gold prospects* → priorización* (external repo) → gold delivery package* (KO / BOTTLER, Excel, maps, deck)
   → lineage                                                  * = waits for the person
 ```
+
+**Datamatch is mandatory.** Prospección delivers only the points the bottler does not serve yet: Dataplor
+crossed with the bottler's client master, keeping the no-match rows. Running without it is a confirmed
+exception that is not prospección (see [docs/spec.md](docs/spec.md) §4.3 and [DECISIONS.md](DECISIONS.md)
+2026-12-02).
 
 **Start here:**
 
@@ -71,7 +76,7 @@ intake* → ¿limpiar?* → pre-filter (GeoJSON / clients) → bronze* → Front
   uv run python -m cleaning_agent status --thread <id>
   uv run python -m cleaning_agent redo   --thread <id> --after <node>
   uv run python -m cleaning_agent graph   # Mermaid diagram
-  uv run python -m cleaning_agent maps    --thread <id> --gold-dir data/gold/ko/<pais>/<bottler>/prospecting-data/<fecha>
+  uv run python -m cleaning_agent maps    --thread <id> --gold-dir data/gold/ko/<pais>/<bottler>/prospection/<fecha>
                                           # rebuild only the maps of a finished run (after a map change)
   ```
 
@@ -251,7 +256,7 @@ After a full run you get:
 | `data/processed/0X_*.csv` | Snapshot of survivors after each step (if `save_tracking=True`). |
 | `data/dropped/0X_*.csv` | The rows each step **removed** (if `save_drops=True`), with the `drop_*` columns explaining why — see [Why was a record dropped?](#why-was-a-record-dropped). |
 | `data/audit/audit_report_<timestamp>.txt` | Per-name trace of where tracked items survived or were dropped (if `items_to_track` set). |
-| `data/silver/ko/<pais>/<bottler>/dataplor/<yyyymmdd>/pdv_<canal>_<premise>_<pais>_<bottler>_<yyyymmdd>.parquet` | Cleaned result (franchise review applied) + `_metadata.json` + `_qa.html`, validated before the silver upload. |
+| `data/silver/ko/<pais>/<bottler>/dataplor/<yyyymmdd>/pdv_<canal>_<premise>_<pais>_<bottler>_<yyyymmdd>.csv` | Cleaned result (UTF-8 without BOM, the Front's Datamatch input) (franchise review applied) + `_metadata.json` + `_qa.html`, validated before the silver upload. |
 | `data/silver/.../pipeline_report_<timestamp>.html` | Interactive bar chart of records removed per step + top-5 dropped names. |
 | `data/silver/.../<reporte.nombre>.html` / `.pdf` / `.xlsx` + channel CSV, each with `_metadata.json` | **Executive summary** — retention headline, funnel, drop reasons, what triggered them, impact per category and region. HTML self-contained for sharing, A4 PDF for printing. The Excel + its metadata are also copied to `data/gold/.../` (gold upload). There is no `reports/` folder. |
 

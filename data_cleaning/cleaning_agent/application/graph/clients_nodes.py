@@ -184,6 +184,7 @@ def make_validate_clients(deps: Dependencies) -> NodeFn:
                 str(state.get("run_date", "")),
                 state["run_id"],
                 territory,
+                alcance=str(state.get("alcance") or ""),
             )
         except (AssertionError, RuntimeError, OSError, ValueError) as exc:
             # AssertionError = el QA no cuadró: no queda metadata de un archivo malo
@@ -195,7 +196,7 @@ def make_validate_clients(deps: Dependencies) -> NodeFn:
             deps,
             state,
             "validate_clients",
-            "Clientes bottler: validación + QA (bronze)",
+            "Clientes bottler: validación + QA (silver)",
             started,
             # Client base: only its path is recorded in the run, never its rows
             [source, territory_ref],
@@ -209,8 +210,10 @@ def make_validate_clients(deps: Dependencies) -> NodeFn:
             **lineage,
             # The validated base becomes the default client base of Datamatch step 1
             "datamatch": {**(state.get("datamatch") or {}), "clients_file": validated_blob},
+            # The ready-to-use base ends in silver: Datamatch and every gold step read
+            # silver only (user, 2026-12-03)
             "pending_upload": {
-                "layer": Layer.BRONZE.value,
+                "layer": Layer.SILVER.value,
                 "files": files,
                 "container": deps.dwh_container,
                 "blob_prefix": result.blob_prefix,

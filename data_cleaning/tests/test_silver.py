@@ -42,15 +42,15 @@ def test_silver_path_has_no_method_folder_and_shows_the_qa():
     run_date = deps.staging.metadata[-1]["fecha"]
     assert pending["kind"] == "confirm_layer_upload" and pending["layer"] == "silver"
     assert (
-        pending["defaults"]["blob_prefix"] == f"silver/ko/mx/femsa/dataplor/{run_date}"
+        pending["defaults"]["blob_prefix"] == f"silver/ko/mx/femsa/dataplor/coyoacan_nocturnos/{run_date}"
     )
     assert [f.replace("\\", "/").rsplit("/", 1)[-1] for f in pending["files"]] == [
-        f"pdv_trad_on_mx_femsa_{run_date}.parquet",
+        f"pdv_trad_on_mx_femsa_{run_date}.csv",
         f"pdv_trad_on_mx_femsa_{run_date}_metadata.json",
         f"pdv_trad_on_mx_femsa_{run_date}_qa.html",
     ]
     assert pending["destinations"] == [
-        f"prospecting-data/silver/ko/mx/femsa/dataplor/{run_date}"
+        f"prospecting-data/silver/ko/mx/femsa/dataplor/coyoacan_nocturnos/{run_date}"
     ]
     assert pending["qa"]["qa_ok"]
 
@@ -103,7 +103,7 @@ def test_report_files_go_to_silver_and_the_excel_is_copied_to_gold():
     )
     silver = run_resume(app, "t1", {"flagged": []})["interrupt"]
     run_date = deps.staging.metadata[-1]["fecha"]
-    silver_dir = Path(f"data/silver/ko/mx/femsa/dataplor/{run_date}")
+    silver_dir = Path(f"data/silver/ko/mx/femsa/dataplor/coyoacan_nocturnos/{run_date}")
     assert all(Path(f).parent == silver_dir for f in silver["report_files"])
     deps.staging.on_disk["silver"] = [
         str(silver_dir / "reporte_mx_Femsa_metadata.json")
@@ -111,12 +111,25 @@ def test_report_files_go_to_silver_and_the_excel_is_copied_to_gold():
 
     gold = run_resume(app, "t1", {"approved": True})["interrupt"]
 
-    gold_dir = Path(f"data/gold/ko/mx/femsa/dataplor/{run_date}")
+    gold_dir = Path(f"data/gold/ko/mx/femsa/dataplor/coyoacan_nocturnos/{run_date}")
     assert gold["kind"] == "confirm_layer_upload" and gold["layer"] == "gold"
     assert [Path(f) for f in gold["files"]] == [
         gold_dir / "reporte_mx_Femsa.xlsx",
         gold_dir / "reporte_mx_Femsa_metadata.json",
     ]
     assert gold["destinations"] == [
-        f"prospecting-data/gold/ko/mx/femsa/dataplor/{run_date}"
+        f"prospecting-data/gold/ko/mx/femsa/dataplor/coyoacan_nocturnos/{run_date}"
     ]
+
+def test_silver_ships_only_the_csv_the_front_datamatch_reads():
+    # The Front's Datamatch reads silver and rejects parquet (user, 2026-12-03)
+    _, deps, view = _to_silver([], remove=False)
+
+    pending = view["interrupt"]
+    run_date = deps.staging.metadata[-1]["fecha"]
+    csv = Path(f"data/silver/ko/mx/femsa/dataplor/coyoacan_nocturnos/{run_date}/pdv_trad_on_mx_femsa_{run_date}.csv")
+    assert deps.staging.csv_written == [str(csv)]
+    assert not [f for f in pending["files"] if f.endswith(".parquet")]
+    meta = deps.staging.metadata[-1]
+    assert meta["archivo"] == csv.name
+    assert meta["destinos"] == [f"prospecting-data/{csv.as_posix().removeprefix('data/')}"]

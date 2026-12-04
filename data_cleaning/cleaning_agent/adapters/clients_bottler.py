@@ -49,6 +49,7 @@ from cleaning_agent.domain.clients_bottler import (
     validate_clients,
 )
 from cleaning_agent.domain.models import ClientValidationResult
+from cleaning_agent.domain.warehouse import folder, scope_folder
 from cleaning_agent.observability import get_logger
 
 ID_COL = "pos_id"
@@ -159,6 +160,7 @@ def clean_client_file(
     country_name: str,
     resolver: DwhPathResolver | None = None,
     bottler_territory: Path | None = None,
+    alcance: str = "",
 ) -> dict[str, Any]:
     """Valida la base, escribe CSV + metadata + QA en ``out_dir`` y devuelve el resumen."""
     log = get_logger(run_id)
@@ -283,10 +285,11 @@ def clean_client_file(
     }
     meta: dict[str, Any] = {
         "run_id": run_id,
-        "stage": "bronze_clients_bottler_validated",
+        "stage": "silver_clients_bottler_validated",
         "name": "Base de clientes bottler validada (paso 1): canal, coordenadas y dentro del país",
         "country": country,
         "bottler": bottler,
+        "alcance": alcance or None,
         "canal": channel.label,
         "started_at": started,
         "finished_at": datetime.now(UTC).isoformat(),
@@ -466,7 +469,7 @@ def _qa_html(
 <style>{brand.head_css}{PAGE_CSS}{_QA_CSS}</style></head><body><div class="page">
 <div class="top">{brand.logo(LOGO_FORMAL_LIGHT)}<span class="ka-site">kinanalytics.com</span></div>
 <section class="band">
-<p class="eyebrow">Bronze · paso 1 bottler · {_e(m['bottler'])} {_e(m['country'].upper())}</p>
+<p class="eyebrow">Silver · paso 1 bottler · {_e(m['bottler'])} {_e(m['country'].upper())}</p>
 <h1>De cada 100 clientes, {round(100 * useful / total)} sirven</h1>
 <p class="sub">Un cliente sirve si {'es de cualquier canal' if m['canal'] == 'todos' else 'es del canal ' + _e(m['canal'])}, tiene una ubicación real, está dentro de
 {_e(country_name)} y no repite coordenada ni queda aislado. Solo se corrigen coordenadas invertidas o con el
@@ -522,6 +525,17 @@ def output_name(src: Path, canal: str) -> str:
     return f"{stem}_{canal}_validos"
 
 
+def validated_name(
+    src: Path, bottler: str, country: str, alcance: str, canal: str, fecha: str
+) -> str:
+    """A name that says what the base covers, even when downloaded out of its folder
+    (user, 2026-12-03): ``clientes_femsa_mx_coyoacan_nocturnos_todos_20261203``.
+    Without a scope (runs before the rule) the old name from the source file stays."""
+    if not alcance:
+        return output_name(src, canal)
+    return f"clientes_{folder(bottler)}_{country}_{scope_folder(alcance)}_{canal}_{fecha}"
+
+
 class ClientBottlerValidator:
     """``ClientValidationPort`` sobre la sección ``clients_bottler`` de config.yaml."""
 
@@ -551,6 +565,7 @@ class ClientBottlerValidator:
         fecha: str,
         run_id: str,
         territory: str | None = None,
+        alcance: str = "",
     ) -> ClientValidationResult:
         country, bottler, canal = country.lower(), bottler.lower(), canal.lower()
         if not self.supports(country):
@@ -565,14 +580,19 @@ class ClientBottlerValidator:
             },
             name_field=str(ccfg.get("name_field", "nam")),
         )
-        prefix = str(self.section["output_template"]).format(
-            pais=country, bottler=bottler, fecha=fecha
-        )
+        template = str(self.section["output_template"])
+        if alcance:
+            alcance = scope_folder(alcance)
+        else:
+            # Runs started before the scope rule (2026-12-03) keep their old folder
+            template = template.replace("/{alcance}", "")
+        prefix = template.format(pais=country, bottler=bottler, fecha=fecha, alcance=alcance)
         source = Path(src)
+        name = validated_name(source, bottler, country, alcance, canal, fecha)
         summary = clean_client_file(
             src=source,
             out_dir=self.mirror_root / prefix,
-            name=output_name(source, canal),
+            name=name,
             territory=limits,
             channel=channel_rule(self.section, bottler, canal),
             run_id=run_id,
@@ -582,6 +602,7 @@ class ClientBottlerValidator:
             country_name=str(ccfg.get("name", country.upper())),
             resolver=self.resolver,
             bottler_territory=Path(territory) if territory else None,
+            alcance=alcance,
         )
         return ClientValidationResult(
             csv=summary["csv"],

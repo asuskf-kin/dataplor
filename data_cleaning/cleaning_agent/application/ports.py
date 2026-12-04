@@ -148,6 +148,7 @@ class ExecutiveReportPort(Protocol):
         known_step: str | None = None,
         lodging_rentals: dict[str, str] | None = None,
         upstream: list[tuple[str, int]] | None = None,
+        formats: tuple[str, ...] = ("html", "xlsx", "pdf"),
     ) -> ExecutiveReportOutcome: ...
 
 
@@ -173,6 +174,10 @@ class LayerStagingPort(Protocol):
     def mirror(self, source: str, target: Path) -> str: ...
 
     def write_parquet(self, df: pl.DataFrame, target: Path) -> str: ...
+
+    def write_csv(self, source: str, target: Path) -> str: ...
+
+    def file_size(self, path: str) -> int: ...
 
     def list_files(self, directory: Path) -> list[str]: ...
 
@@ -249,6 +254,7 @@ class ClientValidationPort(Protocol):
         fecha: str,
         run_id: str,
         territory: str | None = None,
+        alcance: str = "",
     ) -> ClientValidationResult: ...
 
     def supports(self, country: str) -> bool: ...

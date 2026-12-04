@@ -66,6 +66,7 @@ RAW_SETTINGS = {
     "container": "dataplorraw",
     "local_dir": "data/raw",
     "front_container": "prospection-datacleaning",
+    "bronze_parquet_above_csv_mb": 1024,
     **(config_data.get("dataplor_raw") or {}),
 }
 DWH_SETTINGS = {
@@ -80,7 +81,7 @@ BRAND_SETTINGS = {
     **(config_data.get("brand") or {}),
 }
 GOLD_PACKAGE_SETTINGS: dict[str, Any] = {
-    # Approved Golfo deck with the client removed (scripts/build_prospecting_deck_template.py)
+    # Standardized deck (approved delivery deck) with the client removed (scripts/build_prospecting_deck_template.py)
     "deck_template": "cleaning_agent/adapters/assets/prospecting_deck_template.pptx",
     "client_label": "Coca-Cola {bottler}",
     "contacts": [],

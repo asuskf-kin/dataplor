@@ -45,6 +45,7 @@ class FileExecutiveReport:
         known_step: str | None = None,
         lodging_rentals: dict[str, str] | None = None,
         upstream: list[tuple[str, int]] | None = None,
+        formats: tuple[str, ...] = ("html", "xlsx", "pdf"),
     ) -> ExecutiveReportOutcome:
         result = generate_executive_report(
             resolve(self.project_root, raw_csv),
@@ -64,6 +65,7 @@ class FileExecutiveReport:
             known_step=known_step or DATAMATCH_STEP,
             lodging_rentals=lodging_rentals,
             upstream=upstream,
+            formats=formats,
         )
         return ExecutiveReportOutcome(
             files=[str(f) for f in result.files], summary=result.summary
