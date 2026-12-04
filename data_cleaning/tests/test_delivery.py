@@ -476,3 +476,14 @@ def test_without_datamatch_nor_client_base_the_run_ends_after_priorizacion():
     assert _after_upload_priorizacion(state) == "lineage"
     with pytest.raises(ValueError, match="no client base"):
         gold_request(deps, state, Path("g"))
+
+
+def test_priorizacion_prefers_the_bottlers_own_config():
+    from cleaning_agent.application.graph.priorizacion_nodes import _guess_config
+
+    deps, *_ = make_deps()
+    configs = ["chile_andina.yaml", "chile_embonor.yaml", "mexico_cdf.yaml"]
+
+    assert _guess_config(deps, configs, "cl", "embonor") == "chile_embonor.yaml"
+    # A bottler with no YAML of its own falls back to one of its country
+    assert _guess_config(deps, configs, "cl", "otro") == "chile_andina.yaml"
