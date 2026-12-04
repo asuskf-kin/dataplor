@@ -68,6 +68,7 @@ def client_validator() -> ClientBottlerValidator:
         dwh_paths(),
     )
 
+
 def form_defaults() -> dict[CleaningMode, dict[str, Any]]:
     # raw_csv / output_csv / parquet are filled from the intake of each run
     return {
@@ -155,6 +156,12 @@ def default_dependencies() -> Dependencies:
         registry_responsible=str(REGISTRY_SETTINGS["responsable"] or ""),
         registry_registered_by=str(REGISTRY_SETTINGS["registrado_por"] or ""),
         gold_client_columns=dict(GOLD_PACKAGE_SETTINGS["client_columns"] or {}),
+        gold_client_columns_by_bottler={
+            str(k): dict(v or {})
+            for k, v in (
+                GOLD_PACKAGE_SETTINGS["client_columns_by_bottler"] or {}
+            ).items()
+        },
         prospection_qa=FileProspectionQa(PROJECT_ROOT, brand),
         datamatch_steps=FileDatamatchSteps(
             PROJECT_ROOT,

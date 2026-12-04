@@ -150,6 +150,11 @@ class Dependencies:
     registry_responsible: str = ""
     registry_registered_by: str = ""
     gold_client_columns: Mapping[str, Any] = field(default_factory=dict)
+    # Per "<pais>_<bottler>" (e.g. "cl_embonor"): a client base with its own column
+    # names; its keys replace the defaults above for that bottler only
+    gold_client_columns_by_bottler: Mapping[str, Mapping[str, Any]] = field(
+        default_factory=dict
+    )
     # Gold folder of the prospects (user, 2026-11-11): entity prospecting-data
     prospects_template: str = "{layer}/ko/{pais}/{bottler}/prospecting-data/{fecha}"
     # Sales priority (last, optional step; user 2026-12-03). None = not offered.

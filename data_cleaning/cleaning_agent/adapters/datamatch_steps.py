@@ -41,6 +41,7 @@ from cleaning_agent.adapters.excel_csv import (
 )
 from cleaning_agent.adapters.filesystem import resolve
 from cleaning_agent.adapters.xlsx_brand import XlsxStyle, band, section, table
+from cleaning_agent.domain.cleaning.hours_filter import with_day_hours
 from cleaning_agent.domain.datamatch_steps import (
     LODGING_FILE_SUFFIX,
     LODGING_REASON,
@@ -276,7 +277,9 @@ class FileDatamatchSteps:
         ).drop_nulls(dataplor_id)
         known = matched.get_column(dataplor_id).unique()
         first_step = matched.unique(dataplor_id, keep="first", maintain_order=True)
-        cleaned = self._read_csv(resolve(self.project_root, cleaned_file))
+        # A silver from before 2026-12-04 may still carry only open/close per day:
+        # priorización needs the "_hours" columns in the prospects
+        cleaned = with_day_hours(self._read_csv(resolve(self.project_root, cleaned_file)))
         id_col = self.columns["dataplor_id"]
         if id_col not in cleaned.columns:
             raise DatamatchStepError(f"cleaned Dataplor has no column {id_col!r}")

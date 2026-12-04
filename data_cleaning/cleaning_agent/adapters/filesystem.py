@@ -19,6 +19,7 @@ from cleaning_agent.adapters.audit_file import (
 from cleaning_agent.adapters.brand import KinBrand
 from cleaning_agent.adapters.drop_report import generate_html_report
 from cleaning_agent.adapters.drop_tracker import save_dropped_records
+from cleaning_agent.domain.cleaning.hours_filter import with_day_hours
 from cleaning_agent.domain.models import StepMetric
 
 logger = logging.getLogger(__name__)
@@ -49,14 +50,18 @@ class FileSystemDatasets:
             # Raw Dataplor exports store every column as text; the spatial modules
             # need numeric coordinates, as the CSV reader below infers them
             df = pl.read_parquet(self.matches(raw_csv) or [str(path)])
-            return df.with_columns(
-                pl.col(c).cast(pl.Float64, strict=False)
-                for c in ("latitude", "longitude")
-                if c in df.columns
+            return with_day_hours(
+                df.with_columns(
+                    pl.col(c).cast(pl.Float64, strict=False)
+                    for c in ("latitude", "longitude")
+                    if c in df.columns
+                )
             )
         # Same reader the legacy main.py used, so module behaviour (type inference)
         # does not change with the new orchestration
-        return pl.from_pandas(pd.read_csv(path, low_memory=False, encoding="utf-8"))
+        return with_day_hours(
+            pl.from_pandas(pd.read_csv(path, low_memory=False, encoding="utf-8"))
+        )
 
     def save_step(self, run_id: str, file_stem: str, df: pl.DataFrame) -> str:
         run_dir = self.runs_dir / run_id

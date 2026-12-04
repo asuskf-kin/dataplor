@@ -95,6 +95,7 @@ GOLD_PACKAGE_SETTINGS: dict[str, Any] = {
     "client_label": "Coca-Cola {bottler}",
     "contacts": [],
     "client_columns": {},
+    "client_columns_by_bottler": {},
     **(config_data.get("gold_package") or {}),
 }
 # Registro de prospección (user, 2026-11-23): people named in the final metadata

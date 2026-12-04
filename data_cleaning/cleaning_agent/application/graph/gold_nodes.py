@@ -43,6 +43,16 @@ def prefilter_clients(state: CleaningState) -> str:
     return str((state.get("inputs") or {}).get("clients_csv") or "")
 
 
+def client_columns_for(deps: Dependencies, country: str, bottler: str) -> ClientColumns:
+    """Client-base columns the package reads, with the bottler's own names if set.
+
+    Embonor CL (2026-12-04) names them "Clientes - Cliente ID"… instead of pos_*.
+    """
+    key = f"{country}_{bottler_folder(bottler)}".lower()
+    own = deps.gold_client_columns_by_bottler.get(key) or {}
+    return ClientColumns(**{**deps.gold_client_columns, **own})
+
+
 def gold_request(
     deps: Dependencies, state: CleaningState, out_dir: Path
 ) -> GoldPackageRequest:
@@ -89,7 +99,7 @@ def gold_request(
         matched=matched,
         run_name=state["run_id"],
         contacts=list(deps.gold_contacts),
-        client_columns=ClientColumns(**deps.gold_client_columns),
+        client_columns=client_columns_for(deps, country, bottler),
     )
 
 
@@ -119,7 +129,8 @@ def registry_for(
     history = list(state.get("datamatch_history") or [])
     validation = state.get("clients_validation") or {}
     raw_clients = str(
-        validation.get("clients_file") or (history[0].get("clients_file") if history else "")
+        validation.get("clients_file")
+        or (history[0].get("clients_file") if history else "")
     )
     return prospection_registry(
         run_date=today,
@@ -277,7 +288,10 @@ def make_stage_gold_package(deps: Dependencies) -> NodeFn:
             "Gold: paquete de entrega (KO, BOTTLER, Excel, mapas, deck)",
             started,
             [deps.lineage.describe(request.scored_file)],
-            [deps.lineage.describe(p) for p in (*result.root, *result.ko, *result.bottler)],
+            [
+                deps.lineage.describe(p)
+                for p in (*result.root, *result.ko, *result.bottler)
+            ],
             {k: v for k, v in qa.items() if k != "checks"},
         )
         return {

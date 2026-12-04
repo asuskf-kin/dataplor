@@ -193,6 +193,16 @@ gold_package:
     longitude: "pos_longitude"
     city: "pos_city"
     reference: ["pos_id", "pos_gerencia", "pos_name", "pos_jefatura"]
+  # Bases con otros nombres, por "<pais>_<bottler>": solo las llaves que cambian.
+  # Embonor CL (usuario 2026-12-04): la planta en vez del gerente y el jefe de venta,
+  # que son nombres de personas y no van en el entregable
+  client_columns_by_bottler:
+    cl_embonor:
+      id: "Clientes - Cliente ID"
+      latitude: "Clientes - Latitud"
+      longitude: "Clientes - Longitud"
+      city: "Planta - Comuna"
+      reference: ["Clientes - Cliente ID", "Planta - Planta", "Clientes - Nombre Fantasia"]
 
 # Registro de prospección (metadata final, 16 campos; docs/spec.md). Vacío = "POR COMPLETAR"
 registro_prospeccion:
