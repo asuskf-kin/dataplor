@@ -22,6 +22,7 @@ from cleaning_agent.application.graph.nodes import (
     record_stage,
 )
 from cleaning_agent.application.graph.state import CleaningState
+from cleaning_agent.application.graph.warehouse_nodes import local_mirror
 from cleaning_agent.domain.datamatch_policy import developer_alerts
 from cleaning_agent.domain.datamatch_steps import ITERATION, dataplor_in_c, step_count
 from cleaning_agent.domain.gold_package import package_qa, period_label
@@ -60,7 +61,7 @@ def gold_request(
     history = [dict(h) for h in state.get("datamatch_history") or []]
     if history:
         # The state holds JSON values: counts come back as plain ints written by the loop
-        clients_file = str(history[0]["clients_file"])
+        clients_file = local_mirror(deps, str(history[0]["clients_file"]))
         if dataplor_in_c(str(history[0].get("modo") or ITERATION)):
             # Clients in .o: the steps count Dataplor points, not clients; a client may be
             # the match of several points, so count each one once

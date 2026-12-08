@@ -513,6 +513,15 @@ def _mirror_dir(deps: Dependencies, container: str, blob: str) -> Path:
     return deps.mirror_root / container / parent
 
 
+def local_mirror(deps: Dependencies, path: str) -> str:
+    """Local copy of ``path``: the Datamatch history names DWH addresses (metadata rule),
+    while the steps that read the file need the mirror fetch_datamatch downloaded it to."""
+    location = None if deps.datasets.exists(path) else blob_location(path)
+    if location is None:
+        return path
+    return str(_mirror_dir(deps, *location) / Path(location[1]).name)
+
+
 def _check_remote(deps: Dependencies, name: str, path: str) -> list[str]:
     if deps.datasets.exists(path):
         return []
