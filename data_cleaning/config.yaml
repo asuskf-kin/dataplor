@@ -193,9 +193,8 @@ registro_prospeccion:
   registrado_por: ""
 
 # Guardar entregables en Azure Blob Storage (siempre pide confirmación antes de subir).
-# Credenciales SOLO por variables de entorno (ver .env.example):
-#   AZURE_STORAGE_ACCOUNT_URL (recomendado, usa az login / identidad administrada)
-#   o AZURE_STORAGE_CONNECTION_STRING.
+# Acceso solo por Azure AD (ver .env.example): AZURE_STORAGE_ACCOUNT_URL + az login
+# (o identidad administrada). Ningún secreto en disco.
 azure_storage:
   container: ""
   # Placeholders: {country}, {bottler}, {date}

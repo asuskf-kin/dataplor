@@ -336,8 +336,8 @@ def make_confirm_upload(deps: Dependencies) -> NodeFn:
                 state,
                 [
                     (
-                        "Azure is not configured: set AZURE_STORAGE_ACCOUNT_URL (or "
-                        "AZURE_STORAGE_CONNECTION_STRING) and answer again"
+                        "Azure is not configured: set AZURE_STORAGE_ACCOUNT_URL, run "
+                        "`az login` and answer again"
                     )
                 ],
             )

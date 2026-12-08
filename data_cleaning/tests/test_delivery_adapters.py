@@ -143,7 +143,6 @@ def test_missing_qa_project_is_reported(tmp_path):
 
 def test_azure_reads_credentials_only_from_the_environment(monkeypatch):
     monkeypatch.delenv(azure_storage.ACCOUNT_URL_ENV, raising=False)
-    monkeypatch.delenv(azure_storage.CONNECTION_STRING_ENV, raising=False)
     storage = azure_storage.AzureBlobStorage()
     assert not storage.is_configured()
     with pytest.raises(azure_storage.StorageNotConfiguredError):

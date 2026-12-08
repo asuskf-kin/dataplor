@@ -82,8 +82,8 @@ exception that is not prospección (see [docs/spec.md](docs/spec.md) §4.3 and [
 
 Every run is a thread checkpointed in `data/checkpoints.sqlite`: close the terminal between questions and
 resume later. `data/runs/<thread>/PROGRESS.md` shows the status of every step. The thread id is the run's
-Correlation ID on every log line. Azure credentials come only from `AZURE_STORAGE_CONNECTION_STRING` or
-`AZURE_STORAGE_ACCOUNT_URL` (see `.env.example`).
+Correlation ID on every log line. Azure access is Azure AD only: `AZURE_STORAGE_ACCOUNT_URL` plus `az login`
+(see `.env.example`); your user needs the *Storage Blob Data Contributor* role.
 
 Verification: `uv run pytest -q` · `uvx ruff check cleaning_agent tests` · strict mypy (command in `CLAUDE.md`).
 

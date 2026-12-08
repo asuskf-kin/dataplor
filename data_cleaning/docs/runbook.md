@@ -17,8 +17,8 @@ Front and for priorización.
 | `uv` (Python package manager) | `uv --version` | Installs the Python 3.12+ environment for you. |
 | This repo, dependencies installed | `uv sync` in `data_cleaning/` | Includes `h3` and `python-pptx` (gold package). |
 | `Priorizacion_On_Premise` next to this repo | `ls ../../Priorizacion_On_Premise` | Path in `config.yaml` → `priorizacion.repo_dir`. Missing: `/limpiar-dataplor` clones it from `priorizacion.repo_url` (https://github.com/asuskf-kin/Priorizacion_On_Premise.git) and runs `uv sync` before the run starts. |
-| Azure credentials for **this** repo | `.env` with `AZURE_STORAGE_CONNECTION_STRING` (or `AZURE_STORAGE_ACCOUNT_URL` + `az login`) | Template: `.env.example`. Never commit `.env`; the agent never prints it. |
-| Azure credentials for **priorización** | its own `.env` (see its README) | Priorización reads and writes Azure itself. |
+| Azure access for **this** repo | `AZURE_STORAGE_ACCOUNT_URL` (in `.env` or your user environment) + `az login` | Azure AD only, no secret. Template: `.env.example`. Your user needs the *Storage Blob Data Contributor* role. |
+| Azure access for **priorización** | its own `.env` with `AZURE_STORAGE_ACCOUNT_URL` + the same `az login` (see its README) | Priorización reads and writes Azure itself. |
 | Access to the Kin Front | https://kin-analytics.web.app/home | You run two Front steps by hand: Dataplor cleaning and Datamatch. |
 | Claude Code | the `/limpiar-dataplor` skill in `.claude/skills/` | Recommended way to run the agent: it asks you every question. |
 | LibreOffice (optional) | `soffice --version` | Only to preview the .pptx as PDF/PNG. |

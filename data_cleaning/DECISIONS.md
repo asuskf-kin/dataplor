@@ -30,7 +30,7 @@
   (scipy, matplotlib, jinja2). Each run writes its own config and outputs under `data/runs/<thread>/datamatch_qa/`.
   `review_sample_*.csv` (labelling sample) is not a deliverable and is not uploaded.
 - **Azure upload always needs explicit approval** (outward-facing). Credentials only from environment variables;
-  Azure AD (`AZURE_STORAGE_ACCOUNT_URL` + DefaultAzureCredential) preferred over a connection string.
+  Azure AD only (`AZURE_STORAGE_ACCOUNT_URL` + DefaultAzureCredential, `az login`); no secret is stored.
   SDK retry policy + timeouts + a circuit breaker (org policy). Blobs are overwritten, so re-running is safe.
 - **Not reused:** the `azure_utils.py` helpers in `enterprise-coca-sniper-data` embed a storage account key in code
   (reported to the user as an incident to rotate).

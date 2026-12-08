@@ -408,7 +408,7 @@ def make_confirm_layer(deps: Dependencies, layer: Layer) -> NodeFn:
             }
         if not deps.storage.is_configured():
             return _retry(
-                state, ["Azure is not configured (AZURE_STORAGE_CONNECTION_STRING)"]
+                state, ["Azure is not configured (AZURE_STORAGE_ACCOUNT_URL + az login)"]
             )
         files = _files(pending)
         chosen: str | None = None
@@ -519,7 +519,7 @@ def _check_remote(deps: Dependencies, name: str, path: str) -> list[str]:
     if location is None:
         return [f"{name}: not found locally or in Azure ({path})"]
     if not deps.storage.is_configured():
-        return [f"{name}: Azure is not configured (AZURE_STORAGE_CONNECTION_STRING)"]
+        return [f"{name}: Azure is not configured (AZURE_STORAGE_ACCOUNT_URL + az login)"]
     try:
         found = deps.storage.list_blobs(*location)
     except (RuntimeError, OSError) as exc:

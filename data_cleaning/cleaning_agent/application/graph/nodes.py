@@ -335,8 +335,8 @@ def _check_raw(deps: Dependencies, raw: str) -> list[str]:
     if not deps.storage.is_configured():
         return [
             (
-                "dataplor_raw: Azure is not configured (AZURE_STORAGE_CONNECTION_STRING "
-                "in .env or the environment)"
+                "dataplor_raw: Azure is not configured (AZURE_STORAGE_ACCOUNT_URL "
+                "in .env or the environment, plus `az login`)"
             )
         ]
     try:

@@ -468,8 +468,8 @@ def main(argv: list[str] | None = None) -> int:
         reconfigure = getattr(stream, "reconfigure", None)
         if reconfigure:
             reconfigure(encoding="utf-8")
-    # Credentials (AZURE_STORAGE_CONNECTION_STRING) come from the environment or the
-    # project's .env; values already in the environment win and nothing is printed
+    # AZURE_STORAGE_ACCOUNT_URL comes from the environment or the project's .env (values
+    # already in the environment win); the identity itself is az login, never a secret
     load_dotenv(PROJECT_ROOT / ".env", override=False)
     # The Azure SDK logs every HTTP request at INFO; keep the agent's own log readable
     logging.getLogger("azure").setLevel(logging.WARNING)
