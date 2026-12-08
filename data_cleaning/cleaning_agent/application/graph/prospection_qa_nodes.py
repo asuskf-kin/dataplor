@@ -32,6 +32,7 @@ from cleaning_agent.application.graph.nodes import (
 from cleaning_agent.application.graph.state import CleaningState
 from cleaning_agent.application.graph.warehouse_nodes import (
     cleaned_dataplor,
+    local_mirror,
     loop_match_files,
 )
 from cleaning_agent.domain.datamatch_steps import ITERATION, dataplor_in_c
@@ -114,7 +115,7 @@ def make_prepare_prospection_qa(deps: Dependencies) -> NodeFn:
                 loop_match_files(deps, state),
                 [str(s) for s in state.get("excluded_states") or []],
                 # The full base: the one given to the first step, before any reduction
-                str(history[0]["clients_file"]),
+                local_mirror(deps, str(history[0]["clients_file"])),
                 client_cols,
                 dataplor_cols,
                 out_dir,

@@ -589,6 +589,24 @@ def test_without_datamatch_the_package_uses_the_prefilter_client_base():
     assert _after_upload_priorizacion(upload_done) == "continue"
 
 
+def test_package_reads_the_mirror_of_a_dwh_client_base():
+    # The history names the DWH address (metadata rule); the package must read the
+    # local copy fetch_datamatch downloaded, not the address itself
+    deps, *_ = make_deps()
+    blob = "bronze/ko/bo/embol/clients/zona/20261202/clientes_validados.csv"
+    state = {
+        **_skipped_state(""),
+        "datamatch_history": [
+            {"clients_file": f"prospecting-data/{blob}", "c_inicio": 4, "c_con_match": 1}
+        ],
+    }
+
+    request = gold_request(deps, cast(CleaningState, state), Path("g"))
+
+    assert Path(request.clients_file) == deps.mirror_root / blob
+    assert (request.matched, request.clients_total) == (1, 4)
+
+
 def test_without_datamatch_nor_client_base_the_run_ends_after_priorizacion():
     deps, *_ = make_deps()
     state = cast(CleaningState, {**_skipped_state(""), "status": "uploaded"})
