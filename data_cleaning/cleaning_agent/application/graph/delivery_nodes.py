@@ -10,6 +10,7 @@ the upload is explicitly approved. Same interrupt rules as nodes.py.
 """
 
 from datetime import datetime
+from pathlib import Path
 
 from langgraph.types import interrupt
 
@@ -22,6 +23,7 @@ from cleaning_agent.application.graph.nodes import (
     _retry,
     _validate,
     bottler_folder,
+    franchises_removed,
     layer_dir,
     record_stage,
     report_formats,
@@ -391,6 +393,7 @@ def make_executive_report(deps: Dependencies) -> NodeFn:
                 layer_dir(deps, state, Layer.SILVER),
                 upstream=upstream_of(state),
                 formats=report_formats(state),
+                remove_franchises=franchises_removed(state),
             )
         except DELIVERY_ERRORS + (KeyError,) as exc:
             _logger(state).warning("Executive report failed: %s", exc)
@@ -414,9 +417,19 @@ def make_executive_report(deps: Dependencies) -> NodeFn:
         if pending.get("layer") == Layer.SILVER.value:
             # The silver upload is the whole silver mirror folder (cleaned parquet,
             # drop report, executive HTML/PDF, channel CSV and their metadata)
-            listed = deps.staging.list_files(layer_dir(deps, state, Layer.SILVER))
+            silver_dir = layer_dir(deps, state, Layer.SILVER)
+            listed = deps.staging.list_files(silver_dir)
             raw_files = pending.get("files")
             files = [str(f) for f in raw_files] if isinstance(raw_files, list) else []
+            if listed:
+                # A redo carries the pending list of the run it forks: drop the silver
+                # files a previous report wrote and that are no longer in the mirror
+                on_disk = {Path(f) for f in listed}
+                files = [
+                    f
+                    for f in files
+                    if Path(f) in on_disk or Path(f).parent != Path(silver_dir)
+                ]
             update["pending_upload"] = {
                 **pending,
                 "files": files + [f for f in listed if f not in files],

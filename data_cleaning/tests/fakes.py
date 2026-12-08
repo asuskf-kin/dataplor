@@ -270,9 +270,11 @@ class FakeExecutiveReport:
         lodging_rentals: dict[str, str] | None = None,
         upstream: list[tuple[str, int]] | None = None,
         formats: tuple[str, ...] = ("html", "xlsx", "pdf"),
+        remove_franchises: bool = True,
     ) -> ExecutiveReportOutcome:
         self.upstream = upstream
         self.formats.append(formats)
+        self.remove_franchises = remove_franchises
         if self.error:
             raise self.error
         self.calls.append(

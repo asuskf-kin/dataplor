@@ -170,6 +170,15 @@ def _logger(state: CleaningState) -> CorrelationAdapter:
     )
 
 
+def franchises_removed(state: CleaningState) -> bool:
+    """Whether the person chose to delete the marked franchises (confirm_franchises).
+
+    Marking alone must not shrink any deliverable: the executive report only discounts
+    franchises when this is True.
+    """
+    return bool((state.get("franchises") or {}).get("remove"))
+
+
 def record_stage(
     deps: Dependencies,
     state: CleaningState,

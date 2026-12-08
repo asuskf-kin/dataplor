@@ -149,6 +149,7 @@ class ExecutiveReportPort(Protocol):
         lodging_rentals: dict[str, str] | None = None,
         upstream: list[tuple[str, int]] | None = None,
         formats: tuple[str, ...] = ("html", "xlsx", "pdf"),
+        remove_franchises: bool = True,
     ) -> ExecutiveReportOutcome: ...
 
 

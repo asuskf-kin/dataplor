@@ -1,11 +1,13 @@
 """Silver: the cleaned result (franchise review applied) is validated before upload."""
 
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from langgraph.checkpoint.memory import InMemorySaver
 
 from cleaning_agent.application.graph.builder import build_graph
+from cleaning_agent.application.graph.gold_nodes import _dataplor_clean
+from cleaning_agent.application.graph.state import CleaningState
 from cleaning_agent.domain.qa import FRANCHISE_REASON, pipeline_qa
 from cleaning_agent.domain.warehouse import pdv_label
 from cleaning_agent.entrypoints.cli import run_resume
@@ -68,6 +70,19 @@ def test_removed_franchises_are_counted_in_the_silver_metadata():
     assert meta["origen"] == "data/front/dataplor_front_result.csv"
     assert meta["insumos"] == ["data/front/dataplor_front_result.json"]
     assert view["interrupt"]["qa"]["filas_conservadas"] == meta["#"]["utiles"]
+
+
+def test_report_deletes_franchises_only_when_the_person_chose_to():
+    for remove in (False, True):
+        _, deps, _ = _to_silver([{"name": "OXXO", "marca": "OXXO"}], remove=remove)
+
+        assert deps.executive_report.remove_franchises is remove
+
+
+def test_report_keeps_everything_when_nothing_was_flagged():
+    _, deps, _ = _to_silver([], remove=False)
+
+    assert deps.executive_report.remove_franchises is False
 
 
 def test_silver_qa_fails_when_the_file_rows_do_not_match():
@@ -133,3 +148,61 @@ def test_silver_ships_only_the_csv_the_front_datamatch_reads():
     meta = deps.staging.metadata[-1]
     assert meta["archivo"] == csv.name
     assert meta["destinos"] == [f"prospecting-data/{csv.as_posix().removeprefix('data/')}"]
+
+
+def _lineage(*outputs: str) -> dict[str, Any]:
+    return {
+        "run_id": "t1",
+        "stage": "executive_report",
+        "name": "Reporte ejecutivo",
+        "started_at": "2026-11-30T00:00:00+00:00",
+        "finished_at": "2026-11-30T00:00:01+00:00",
+        "code_version": "x",
+        "inputs": [],
+        "outputs": [{"path": p} for p in outputs],
+    }
+
+
+def test_cleaned_dataplor_is_the_channel_csv_when_franchises_were_kept():
+    silver = "prospecting-data/silver/ko/cl/embonor/dataplor/20261130/"
+    kept = _lineage(
+        silver + "out_on_premise.csv", silver + "reporte.xlsx", silver + "reporte.pdf"
+    )
+    removed = _lineage(
+        silver + "out_on_premise_sin_franquicias.csv", silver + "reporte.pdf"
+    )
+
+    def pick(record: dict[str, Any]) -> str:
+        return _dataplor_clean(cast(CleaningState, {"lineage": [record]}))
+
+    assert pick(kept) == silver + "out_on_premise.csv"
+    assert pick(removed) == silver + "out_on_premise_sin_franquicias.csv"
+
+
+def test_redone_report_drops_stale_silver_files_from_the_upload():
+    from cleaning_agent.application.graph.delivery_nodes import make_executive_report
+    from cleaning_agent.application.graph.nodes import layer_dir
+    from cleaning_agent.domain.warehouse import Layer
+
+    deps, *_ = make_deps()
+    state = cast(
+        CleaningState,
+        {
+            "run_id": "t1",
+            "country": "cl",
+            "bottler": "embonor",
+            "run_date": "20261130",
+            "inputs": {"raw_csv": "raw.csv", "output_csv": "out.csv"},
+            "output_path": "out.csv",
+        },
+    )
+    silver = layer_dir(deps, state, Layer.SILVER)
+    parquet, stale, new = (
+        str(silver / n) for n in ("pdv.parquet", "out_sin_franquicias.csv", "out.csv")
+    )
+    deps.staging.on_disk["silver"] = [parquet, new]
+    state["pending_upload"] = {"layer": "silver", "files": [parquet, stale]}
+
+    update = make_executive_report(deps)(state)
+
+    assert update["pending_upload"]["files"] == [parquet, new]

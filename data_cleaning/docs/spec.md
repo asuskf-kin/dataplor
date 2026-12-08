@@ -300,7 +300,7 @@ User, 2026-11-23: "la metadata final debe responder" these 16 fields, in this or
 | Fecha Maestra Clientes (Prosp.) | yyyymmdd folder of the raw client base path |
 | Responsable Prospección | `config.yaml` `registro_prospeccion.responsable` |
 | Canal de Clientes | channel chosen in the client validation |
-| Path Dataplor Clean | cleaned Dataplor in silver (`…_sin_franquicias.csv`) |
+| Path Dataplor Clean | cleaned Dataplor in silver (`…_sin_franquicias.csv` when franchises were removed, else the channel CSV `…_<canal>.csv`) |
 | Path DataMatch | `final_output.csv` of every Datamatch step |
 | Path Dataplor Utilizado | Dataplor raw blob of the intake |
 | Path Info Cruda Clientes | client base as given (before validation) |

@@ -46,6 +46,7 @@ class FileExecutiveReport:
         lodging_rentals: dict[str, str] | None = None,
         upstream: list[tuple[str, int]] | None = None,
         formats: tuple[str, ...] = ("html", "xlsx", "pdf"),
+        remove_franchises: bool = True,
     ) -> ExecutiveReportOutcome:
         result = generate_executive_report(
             resolve(self.project_root, raw_csv),
@@ -66,6 +67,8 @@ class FileExecutiveReport:
             lodging_rentals=lodging_rentals,
             upstream=upstream,
             formats=formats,
+            # "Solo marcar" in confirm_franchises keeps the marked rows in the deliverable
+            apply_manual_deletions=remove_franchises,
         )
         return ExecutiveReportOutcome(
             files=[str(f) for f in result.files], summary=result.summary
