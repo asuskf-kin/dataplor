@@ -19,6 +19,8 @@ from pydantic import (
     model_validator,
 )
 
+from cleaning_agent.domain.sales_priority import INPUT_KEYS as SALES_PRIORITY_INPUTS
+from cleaning_agent.domain.sales_priority import spec_for
 from cleaning_agent.domain.warehouse import scope_folder
 
 MAX_PATH_LENGTH = 1024
@@ -182,6 +184,11 @@ class _ParquetSource(_Answer):
         description="Raw Dataplor Parquet path or glob (part-*.parquet)"
     )
     only_active_open: bool = True
+    # Categories that do not sell beverages leave before bronze (domain/beverage_categories.py)
+    exclude_non_beverage: bool = True
+    # Chains and modern formats leave before bronze; proposed on when the run is
+    # 'tradicional' (domain/modern_trade.py)
+    exclude_modern_trade: bool = False
     batch_size: PositiveInt = Field(200_000, le=2_000_000)
     max_batches: PositiveInt | None = Field(None, description="null = whole file")
 
@@ -267,6 +274,10 @@ class PrefilterResult(BaseModel):
     output_csv: str
     counts: dict[str, int]
     extra_outputs: list[str] = Field(default_factory=list)
+    # business_category -> points removed as non-beverage, most removed first (bronze QA)
+    removed_by_category: dict[str, int] = Field(default_factory=dict)
+    # business_category -> points removed as modern trade (bronze QA)
+    removed_modern: dict[str, int] = Field(default_factory=dict)
 
 
 class StepMetric(BaseModel):
@@ -494,6 +505,9 @@ class ProspectsResult(BaseModel):
     # Dataplor id -> reason, for the false negatives of the prospection QA the person
     # chose to remove (they are bottler clients the Datamatch did not match)
     false_negatives: dict[str, str] = Field(default_factory=dict)
+    # Dataplor id -> business_category, for the prospects in categories the prospection
+    # QA marked as not selling beverages and the person chose to remove (2026-12-04)
+    non_beverage: dict[str, str] = Field(default_factory=dict)
 
 
 class CategoryMapping(_Answer):
@@ -548,6 +562,9 @@ class FalseNegativesDecision(_Answer):
     """The person's call on the false negatives found by the prospection QA."""
 
     remove: bool
+    # The prospects in the categories marked as not selling beverages leave too
+    # (user, 2026-12-04: "Ambos"); off by default, they stay flagged in the report
+    remove_non_beverage: bool = False
     note: str | None = Field(None, max_length=MAX_NOTE_LENGTH)
 
 
@@ -723,6 +740,127 @@ class GoldPackageResult(BaseModel):
 class PriorizacionResult(BaseModel):
     config_path: str
     outputs: list[str]  # container/blob paths written by priorización
+
+
+SALES_PRIORITY_FILES = SALES_PRIORITY_INPUTS
+
+
+class SalesPriorityDecision(_Answer):
+    """Whether to run sales priority and the path of each file it needs (user,
+    2026-12-03: it never runs with a file missing)."""
+
+    run: bool
+    sales_file: str | None = Field(None, max_length=MAX_PATH_LENGTH)
+    clients_file: str | None = Field(None, max_length=MAX_PATH_LENGTH)
+    datamatch_file: str | None = Field(None, max_length=MAX_PATH_LENGTH)
+    dataplor_file: str | None = Field(None, max_length=MAX_PATH_LENGTH)
+    altscore_file: str | None = Field(None, max_length=MAX_PATH_LENGTH)
+    priority_file: str | None = Field(None, max_length=MAX_PATH_LENGTH)
+    # Column of the client base with the channel (pos_channel, pos_subchannel...)
+    client_channel_column: str | None = Field(
+        None, pattern=r"^[A-Za-z0-9_ -]{1,80}$"
+    )
+    # Match = total_score above it, for a Front datamatch; empty = the Datamatch
+    # loop's cleanup threshold (config datamatch.step_cleanup_threshold)
+    datamatch_threshold: float | None = Field(None, gt=0, lt=1)
+
+    @field_validator(*SALES_PRIORITY_FILES)
+    @classmethod
+    def _path(cls, value: str | None, info: ValidationInfo) -> str | None:
+        if value is None or value == "":
+            return None
+        return _check_path(value, spec_for(str(info.field_name)).suffixes)
+
+    @model_validator(mode="after")
+    def _complete(self) -> Self:
+        if not self.run:
+            return self
+        missing = [name for name in SALES_PRIORITY_FILES if getattr(self, name) is None]
+        if self.client_channel_column is None:
+            missing.append("client_channel_column")
+        if missing:
+            raise ValueError(
+                "sales priority needs every file to run; missing: " + ", ".join(missing)
+            )
+        return self
+
+    def files(self) -> dict[str, str]:
+        return {
+            name: str(getattr(self, name))
+            for name in SALES_PRIORITY_FILES
+            if getattr(self, name) is not None
+        }
+
+
+class SalesPriorityRun(BaseModel):
+    """One run of the scoring repo: local copies of its inputs and its work folder."""
+
+    inputs: dict[str, str]  # input key -> local file
+    work_dir: str
+    client_channel_column: str
+    # Client channel value -> on_premise | modern_trade | traditional_trade | other;
+    # empty = the repo's own map
+    channel_map: dict[str, str] = Field(default_factory=dict)
+    correlation_id: str
+
+
+class SalesPriorityResult(BaseModel):
+    """What the scoring repo left in the work folder (local paths)."""
+
+    deliverable: str  # priority file + predictions (8_merge_priority.py)
+    predictions: str  # every no-match prospect with its features (6_final_output.py)
+    reports: list[str]  # validation PNGs and model_summary.txt (5_analysis_output.py)
+    log: str
+    # Grade distribution of the training set that step 1 wrote to config.py
+    grade_target_dist: dict[str, float] = Field(default_factory=dict)
+
+
+class SalesPrepared(BaseModel):
+    """The sales file as the repo reads it: pos_id, avg_per_year, avg_per_month."""
+
+    path: str
+    source_format: str  # SalesFormat value: procesado | resumido | crudo
+    clients: int  # clients written
+    dropped_negative: int = 0  # clients left out: negative net sales (returns)
+
+
+class SalesInputsPrepared(BaseModel):
+    """Datamatch, Dataplor and priorización as the repo reads them (local files)."""
+
+    datamatch_file: str
+    dataplor_file: str
+    priority_file: str | None = None  # None when no priorización was given (main.py)
+    datamatch_format: str  # DatamatchFormat value: front | final
+    dataplor_format: str  # DataplorFormat value: silver | repo
+    threshold: float | None = None  # used only with a Front datamatch
+    matches: int
+    no_matches: int
+    priority_rows: int = 0
+    # Prospects of the priorización the Datamatch calls match: step 8 leaves them out
+    priority_matched: int = 0
+    priority_renamed: list[str] = Field(default_factory=list)
+    priority_filled: list[str] = Field(default_factory=list)
+    altscore_file: str
+    altscore_format: str  # AltscoreFormat value: puntos | clientes
+    altscore_points: int  # Dataplor points with AltScore (the repo's stores)
+    # no_match prospects (of the priorización, or of the Datamatch without one) with
+    # AltScore: only those get a prediction
+    prospects_with_altscore: int
+    prospects_no_match: int
+    # Distance (m) from each point to the AltScore point it took: p50, p90, p99, max
+    altscore_distance_m: dict[str, float] = Field(default_factory=dict)
+
+
+class SalesPriorityStaged(BaseModel):
+    """Deliverable and reports copied to the gold mirror, with the figures of the QA."""
+
+    files: list[str]  # deliverable CSV first, then the reports
+    priority_rows: int
+    rows: int
+    predicted_rows: int
+    duplicated_ids: int
+    grades: dict[str, int]
+    columns: list[str]
 
 
 class ExecutiveReportOutcome(BaseModel):

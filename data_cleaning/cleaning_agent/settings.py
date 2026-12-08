@@ -58,6 +58,16 @@ PRIORIZACION_SETTINGS = {
     "timeout_s": 3600,
     **(config_data.get("priorizacion") or {}),
 }
+# Sales priority (growth potential scoring repo, run as it is; user 2026-12-03)
+SALES_PRIORITY_SETTINGS: dict[str, Any] = {
+    "repo_dir": "../../enterprise-ko-prospect_scoring-growth_potential_scoring",
+    "repo_url": "https://github.com/jcp-95/enterprise-ko-prospect_scoring-growth_potential_scoring.git",
+    "code_dir": "code_base",
+    "folder": "sales_priority",
+    "timeout_s": 3600,
+    "channels": {},
+    **(config_data.get("sales_priority") or {}),
+}
 REPORT_SETTINGS = {
     "nombre": "reporte_ejecutivo_{pais}_{canal}_{bottler}_{fecha}",
     **(config_data.get("reporte") or {}),
@@ -86,6 +96,7 @@ GOLD_PACKAGE_SETTINGS: dict[str, Any] = {
     "client_label": "Coca-Cola {bottler}",
     "contacts": [],
     "client_columns": {},
+    "client_columns_by_bottler": {},
     **(config_data.get("gold_package") or {}),
 }
 # Registro de prospección (user, 2026-11-23): people named in the final metadata

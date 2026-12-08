@@ -28,6 +28,11 @@ from cleaning_agent.domain.models import (
     ProspectsResult,
     QAExploreResult,
     QARunResult,
+    SalesInputsPrepared,
+    SalesPrepared,
+    SalesPriorityResult,
+    SalesPriorityRun,
+    SalesPriorityStaged,
     StepMetric,
     UploadResult,
 )
@@ -165,6 +170,50 @@ class PriorizacionPort(Protocol):
     def run(self, config: dict[str, Any], run_id: str) -> PriorizacionResult: ...
 
 
+class SalesPriorityPort(Protocol):
+    """Sales priority (today: the growth potential scoring repo, run as it is)."""
+
+    def repo_dir(self) -> str: ...
+
+    def missing_repo_files(self) -> list[str]:
+        """Scripts the run needs that are not in the repo folder ([] = ready)."""
+        ...
+
+    def columns(self, path: str) -> list[str]:
+        """Header of an input as the repo reads it (comma CSV or Parquet schema)."""
+        ...
+
+    def prepare_sales(self, source: str, target: Path) -> SalesPrepared:
+        """Sales in any accepted format -> one row per client with its averages.
+        Raises ValueError when the file is in none of the formats."""
+        ...
+
+    def exists(self, path: str) -> bool:
+        """A local input: a file, or a Parquet folder written by Spark."""
+        ...
+
+    def prepare_inputs(
+        self,
+        files: Mapping[str, str],
+        target_dir: Path,
+        threshold: float,
+    ) -> SalesInputsPrepared:
+        """Datamatch (Front or final), Dataplor (silver or repo), AltScore (per point,
+        or per client: each point takes the nearest one) and priorización -> the
+        repo's layout, AltScore with pos_id = dataplor_id.
+        ``files`` are local copies by input key. Raises ValueError, starting with the
+        input key, when a file is in none of the formats."""
+        ...
+
+    def run(self, run: SalesPriorityRun) -> SalesPriorityResult: ...
+
+    def stage(
+        self, result: SalesPriorityResult, priority_file: str, target_dir: Path, name: str
+    ) -> SalesPriorityStaged:
+        """Writes the deliverable (agent CSV rules) and the reports to the mirror."""
+        ...
+
+
 class LayerStagingPort(Protocol):
     """Local mirror of the DWH and the QA sidecars of each layer file."""
 
@@ -189,6 +238,19 @@ class LayerStagingPort(Protocol):
     ) -> list[str]: ...
 
 
+class CategoryReportPort(Protocol):
+    """Bronze Excel of business categories: KEEP (in bronze) and DISCARD (removed)."""
+
+    def write(
+        self,
+        bronze_file: str,
+        discarded: dict[str, int],
+        modern: dict[str, int],
+        target: Path,
+        title: str,
+    ) -> str: ...
+
+
 class DatamatchStepPort(Protocol):
     """One step of the Datamatch loop: drop the matched clients, report, stage files."""
 
@@ -210,6 +272,7 @@ class DatamatchStepPort(Protocol):
         target: Path,
         excluded_states: list[str] | None = None,
         false_negatives: Mapping[str, str] | None = None,
+        non_beverage: Mapping[str, str] | None = None,
     ) -> ProspectsResult: ...
 
     def close_cycle_report(

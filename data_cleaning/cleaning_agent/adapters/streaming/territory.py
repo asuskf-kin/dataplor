@@ -32,11 +32,15 @@ import pyarrow.csv as pa_csv
 import pyarrow.parquet as pq
 import shapely
 
+from cleaning_agent.domain.beverage_categories import non_beverage_flags
+from cleaning_agent.domain.modern_trade import modern_trade_flags
 from cleaning_agent.observability import get_logger
 
 GEOGRAPHIC_CRS = "EPSG:4326"
 POLYGON_TYPES = {"Polygon", "MultiPolygon"}
 STATUS_COLUMNS = ("dataplor_status", "open_closed_status")
+CATEGORY_COLUMNS = ("main_category", "business_category")
+CHAIN_COLUMNS = ("business_category", "chain_name", "chain_id")
 TERRITORY_PREFIX = "territorio_"
 # Log progress every N batches instead of a progress bar (no extra dependency)
 PROGRESS_EVERY = 10
@@ -57,6 +61,8 @@ class TerritoryFilterConfig:
     batch_size: int = 200_000
     max_batches: int | None = None
     outside_output: Path | None = None
+    exclude_non_beverage: bool = True
+    exclude_modern_trade: bool = False
 
     def __post_init__(self) -> None:
         if not self.parquet_files:
@@ -200,6 +206,101 @@ def active_open_mask(batch: pa.RecordBatch) -> np.ndarray:
     return mask
 
 
+def non_beverage_mask(batch: pa.RecordBatch) -> np.ndarray:
+    """True where the point's category cannot sell beverages (domain rule).
+
+    A batch without the category columns (an old or partial export) removes nothing.
+    """
+    names = batch.schema.names
+    if not all(column in names for column in CATEGORY_COLUMNS):
+        return np.zeros(batch.num_rows, dtype=bool)
+    main = batch.column("main_category").to_pylist()
+    business = batch.column("business_category").to_pylist()
+    return np.asarray(non_beverage_flags(main, business), dtype=bool)
+
+
+def _text_column(batch: pa.RecordBatch, column: str) -> list[str | None]:
+    # chain_id may come as a number in some exports: compared as text
+    return [None if v is None else str(v) for v in batch.column(column).to_pylist()]
+
+
+def modern_trade_mask(batch: pa.RecordBatch) -> np.ndarray:
+    """True where the point is modern trade: a named chain or a modern format (domain rule).
+
+    A batch without the chain/category columns removes nothing.
+    """
+    names = batch.schema.names
+    if not all(column in names for column in CHAIN_COLUMNS):
+        return np.zeros(batch.num_rows, dtype=bool)
+    return np.asarray(
+        modern_trade_flags(*(_text_column(batch, c) for c in CHAIN_COLUMNS)),
+        dtype=bool,
+    )
+
+
+def drop_non_beverage(
+    batch: pa.RecordBatch,
+    candidates: np.ndarray,
+    counts: Counter[str],
+    removed_by_category: Counter[str] | None,
+) -> np.ndarray:
+    """Candidates minus the non-beverage points; counts them under ``non_beverage_category``.
+
+    Runs after the status filter, so each removed point is counted for one reason only.
+    """
+    return _drop(
+        batch,
+        candidates,
+        non_beverage_mask(batch),
+        "non_beverage_category",
+        counts,
+        removed_by_category,
+    )
+
+
+def drop_modern_trade(
+    batch: pa.RecordBatch,
+    candidates: np.ndarray,
+    counts: Counter[str],
+    removed_by_category: Counter[str] | None,
+) -> np.ndarray:
+    """Candidates minus the modern-trade points; counts them under ``modern_trade``.
+
+    Runs after the category step: a closed or non-beverage point is never counted here.
+    """
+    return _drop(
+        batch,
+        candidates,
+        modern_trade_mask(batch),
+        "modern_trade",
+        counts,
+        removed_by_category,
+    )
+
+
+def _drop(
+    batch: pa.RecordBatch,
+    candidates: np.ndarray,
+    mask: np.ndarray,
+    key: str,
+    counts: Counter[str],
+    removed_by_category: Counter[str] | None,
+) -> np.ndarray:
+    excluded = candidates & mask
+    if not excluded.any():
+        return candidates
+    counts[key] += int(excluded.sum())
+    if removed_by_category is not None:
+        business = batch.column("business_category").to_pylist()
+        removed_by_category.update(
+            str(category)
+            for category, out in zip(business, excluded, strict=True)
+            if out
+        )
+    remaining: np.ndarray = candidates & ~excluded
+    return remaining
+
+
 def assign_territory(
     lats: np.ndarray,
     lons: np.ndarray,
@@ -314,6 +415,8 @@ def process_batch(
     batch: pa.RecordBatch,
     territories: gpd.GeoDataFrame,
     config: TerritoryFilterConfig,
+    removed_by_category: Counter[str] | None = None,
+    removed_modern: Counter[str] | None = None,
 ) -> tuple[pa.Table, pa.Table, Counter[str]]:
     """Splits a batch into points inside and outside the territory.
 
@@ -329,6 +432,10 @@ def process_batch(
         active_open = active_open_mask(batch)
         counts["dropped_by_status"] = int((valid & ~active_open).sum())
         candidates &= active_open
+    if config.exclude_non_beverage:
+        candidates = drop_non_beverage(batch, candidates, counts, removed_by_category)
+    if config.exclude_modern_trade:
+        candidates = drop_modern_trade(batch, candidates, counts, removed_modern)
 
     territory_index, n_matches = assign_territory(
         lats, lons, territories.geometry.values, candidates
@@ -385,7 +492,10 @@ def iter_parquet_batches(
 
 
 def required_columns(lat_col: str, lon_col: str, only_active_open: bool) -> list[str]:
-    """Columns a pre-filter needs from the raw Parquet."""
+    """Columns a pre-filter needs from the raw Parquet.
+
+    The category columns are not required: without them the category step removes nothing.
+    """
     columns = [lat_col, lon_col]
     if only_active_open:
         columns += list(STATUS_COLUMNS)
@@ -395,13 +505,18 @@ def required_columns(lat_col: str, lon_col: str, only_active_open: bool) -> list
 def filter_dataplor_by_territory(
     config: TerritoryFilterConfig,
     logger: logging.LoggerAdapter[logging.Logger] | None = None,
+    removed_by_category: Counter[str] | None = None,
+    removed_modern: Counter[str] | None = None,
 ) -> dict[str, int]:
     """Streams the raw Parquet and writes the in-territory points to ``output_csv``.
 
+    ``removed_by_category`` / ``removed_modern`` (optional) collect the non-beverage and the
+    modern-trade points per business_category.
+
     Returns:
         Run counts. They always add up:
-        ``rows_read = invalid_coordinates + dropped_by_status
-        + inside_territory + outside_territory``.
+        ``rows_read = invalid_coordinates + dropped_by_status + non_beverage_category
+        + modern_trade + inside_territory + outside_territory``.
 
     Raises:
         FileNotFoundError: If the GeoJSON or a Parquet file is missing.
@@ -428,7 +543,9 @@ def filter_dataplor_by_territory(
             logger,
         )
         for n_batch, batch in enumerate(batches, start=1):
-            inside, outside, batch_counts = process_batch(batch, territories, config)
+            inside, outside, batch_counts = process_batch(
+                batch, territories, config, removed_by_category, removed_modern
+            )
             counts.update(batch_counts)
             inside_writer.write(inside)
             if outside_writer is not None:
@@ -475,6 +592,8 @@ def format_audit_report(counts: dict[str, int]) -> str:
         "rows_read",
         "invalid_coordinates",
         "dropped_by_status",
+        "non_beverage_category",
+        "modern_trade",
         "outside_territory",
         "inside_territory",
         "in_polygon_overlap",

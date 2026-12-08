@@ -75,6 +75,41 @@ PROCESS_LABEL = {
 }
 
 
+def _int_map(value: object) -> dict[str, int]:
+    """A ``{name: count}`` read back from the checkpointed state (anything else -> {})."""
+    if not isinstance(value, dict):
+        return {}
+    return {str(k): int(v) for k, v in value.items()}
+
+
+def _bronze_category_report(
+    deps: Dependencies,
+    state: CleaningState,
+    prefilter: dict[str, Any],
+    bronze_file: str,
+    local_dir: Path,
+    name: str,
+) -> list[str]:
+    """The KEEP / DISCARD business_category Excel next to the bronze file (user,
+    2026-12-03). Losing it must not stop bronze: it is a review aid."""
+    if deps.category_report is None:
+        return []
+    title = f"{state.get('country', '').upper()} · {state.get('bottler', '')}"
+    try:
+        return [
+            deps.category_report.write(
+                bronze_file,
+                _int_map(prefilter.get("removed_by_category")),
+                _int_map(prefilter.get("removed_modern")),
+                local_dir / f"{name}_custom_bcat.xlsx",
+                title,
+            )
+        ]
+    except (OSError, ValueError, RuntimeError) as exc:
+        _logger(state).warning("Category Excel not written: %s", exc)
+        return []
+
+
 def _origins(state: CleaningState) -> list[str]:
     """Blob (or local) paths the run's inputs came from, from this run's lineage."""
     origins: list[str] = []
@@ -167,7 +202,12 @@ def make_stage_bronze(deps: Dependencies) -> NodeFn:
         try:
             # Layer files are Parquet (user rule); the pipeline keeps reading its CSV
             mirrored = deps.staging.mirror(source, local_dir / f"{name}.parquet")
-            qa = prefilter_qa(counts, deps.staging.count_rows(mirrored))
+            qa = prefilter_qa(
+                counts,
+                deps.staging.count_rows(mirrored),
+                _int_map(prefilter.get("removed_by_category")),
+                _int_map(prefilter.get("removed_modern")),
+            )
             recommended, csv_mb = recommend_bronze_format(
                 deps.staging.file_size(mirrored), deps.bronze_parquet_above_csv_mb
             )
@@ -225,6 +265,7 @@ def make_stage_bronze(deps: Dependencies) -> NodeFn:
         sidecars = deps.staging.write_sidecars(
             metadata, local_dir / f"{name}_metadata.json", local_dir / f"{name}_qa.html"
         )
+        reports = _bronze_category_report(deps, state, prefilter, mirrored, local_dir, name)
         lineage = record_stage(
             deps,
             state,
@@ -243,7 +284,7 @@ def make_stage_bronze(deps: Dependencies) -> NodeFn:
             **lineage,
             "pending_upload": {
                 "layer": Layer.BRONZE.value,
-                "files": [mirrored, *sidecars],
+                "files": [mirrored, *sidecars, *reports],
                 "container": deps.dwh_container,
                 "blob_prefix": prefix,
                 # Also next to the raw Dataplor it came from (user rule)
@@ -1216,6 +1257,20 @@ def false_negatives_to_remove(state: CleaningState) -> dict[str, str]:
     return {str(k): str(v) for k, v in dict(prepared.get("mistake_ids") or {}).items()}
 
 
+def non_beverage_to_remove(state: CleaningState) -> dict[str, str]:
+    """business_category -> reason of the categories the prospection QA marked as not
+    selling beverages, when the person chose to remove those prospects (2026-12-04)."""
+    info = state.get("prospection_qa") or {}
+    if not info.get("remove_non_beverage"):
+        return {}
+    review = info.get("review") or {}
+    return {
+        str(item["category"]): str(item.get("reason") or "")
+        for item in review.get("non_beverage") or []
+        if item.get("category")
+    }
+
+
 def prospection_qa_upload(state: CleaningState) -> list[dict[str, object]]:
     """The prospection-QA report's destination, added to the prospects' extra uploads."""
     upload = (state.get("prospection_qa") or {}).get("upload")
@@ -1251,6 +1306,7 @@ def make_stage_prospects(deps: Dependencies) -> NodeFn:
                 local_dir / f"{name}.csv",
                 excluded or None,
                 false_negatives_to_remove(state) or None,
+                non_beverage_to_remove(state) or None,
             )
         except (ValueError, OSError, RuntimeError, pl.exceptions.PolarsError) as exc:
             _logger(state).error("Prospects failed: %s", exc)
@@ -1264,6 +1320,7 @@ def make_stage_prospects(deps: Dependencies) -> NodeFn:
             ", ".join(excluded),
             len(result.lodging_rentals),
             len(result.false_negatives),
+            len(result.non_beverage),
         )
         if not qa["qa_ok"]:
             failed = [c["check"] for c in qa["checks"] if not c["ok"]]
@@ -1288,6 +1345,7 @@ def make_stage_prospects(deps: Dependencies) -> NodeFn:
             if result.lodging_file
             else "",
             "falsos_negativos_qa": len(result.false_negatives),
+            "sin_venta_de_bebidas_qa": len(result.non_beverage),
             "pasos_datamatch": [
                 h.get("paso") for h in state.get("datamatch_history") or []
             ],

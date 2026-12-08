@@ -33,6 +33,7 @@ from typing import Any, NamedTuple
 
 import matplotlib
 import pandas as pd
+import pyarrow.parquet as pq
 from matplotlib.axes import Axes
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.backends.backend_pdf import PdfPages
@@ -534,16 +535,29 @@ class _RunData:
         return len(self.lodging) > 0
 
 
+def _is_parquet(path: Path) -> bool:
+    return path.suffix.lower() == ".parquet"
+
+
 def _present_columns(path: Path, wanted: Sequence[str]) -> list[str]:
-    header = pd.read_csv(path, nrows=0, encoding="utf-8-sig").columns
+    header = (
+        pq.read_schema(path).names
+        if _is_parquet(path)
+        else pd.read_csv(path, nrows=0, encoding="utf-8-sig").columns
+    )
     return [c for c in wanted if c in header]
 
 
 def _read_columns(path: Path, wanted: Sequence[str]) -> pd.DataFrame:
-    """Reads only the wanted columns the file actually has (files differ per run)."""
-    return pd.read_csv(
-        path, usecols=_present_columns(path, wanted), encoding="utf-8-sig"
-    )
+    """Reads only the wanted columns the file actually has (files differ per run).
+
+    The pipeline input can be a parquet: the Front step accepts one, and a run that
+    skips the Front cleaning feeds the bronze parquet straight in (2026-12-04).
+    """
+    columns = _present_columns(path, wanted)
+    if _is_parquet(path):
+        return pd.read_parquet(path, columns=columns)
+    return pd.read_csv(path, usecols=columns, encoding="utf-8-sig")
 
 
 def _load_pipeline_drops(

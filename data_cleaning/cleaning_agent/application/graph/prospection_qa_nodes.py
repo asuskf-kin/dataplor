@@ -42,6 +42,7 @@ from cleaning_agent.domain.models import (
     ProspectionQaPrepared,
     ProspectionQaReview,
 )
+from cleaning_agent.domain.prospection_qa import NON_BEVERAGE_SUGGESTION
 from cleaning_agent.domain.warehouse import Layer, layer_prefix
 
 QA_FOLDER = "prospection_qa"
@@ -257,30 +258,42 @@ def make_build_prospection_qa(deps: Dependencies) -> NodeFn:
     return build_prospection_qa
 
 
+def _non_beverage_prospects(info: dict[str, Any]) -> int:
+    """Prospects in the categories the review marked as not selling beverages."""
+    summary = (info.get("result") or {}).get("summary") or {}
+    return int((summary.get("sugerencias_exclusion") or {}).get(NON_BEVERAGE_SUGGESTION, 0))
+
+
 def after_build_prospection_qa(state: CleaningState) -> str:
-    info = state.get("prospection_qa") or {}
+    info = dict(state.get("prospection_qa") or {})
     prepared = info.get("prepared") or {}
-    return "confirm" if int(prepared.get("mistakes", 0)) > 0 else "continue"
+    pending = int(prepared.get("mistakes", 0)) + _non_beverage_prospects(info)
+    return "confirm" if pending > 0 else "continue"
 
 
 def confirm_false_negatives(state: CleaningState) -> Update:
-    """HITL. Done when the person decided whether the false negatives leave the prospects."""
+    """HITL. Done when the person decided whether the false negatives, and the prospects
+    in categories that do not sell beverages, leave the prospects."""
     info = dict(state.get("prospection_qa") or {})
     prepared = ProspectionQaPrepared.model_validate(info["prepared"])
     result = info.get("result") or {}
+    non_beverage = _non_beverage_prospects(info)
     answer = interrupt(
         {
             "kind": "confirm_false_negatives",
             "question": (
                 f"El QA encontró {prepared.mistakes:,} prospectos que parecen clientes de la "
-                "base (falsos negativos del Datamatch). ¿Los saco de los prospectos?"
+                "base (falsos negativos del Datamatch) y "
+                f"{non_beverage:,} en categorías que no venden bebidas. "
+                "¿Cuáles saco de los prospectos?"
             ),
+            "non_beverage_prospects": non_beverage,
             "by_reason": prepared.by_reason,
             "report": result.get("report"),
             "mistakes_file": prepared.mistakes_file,
             "local_files": result.get("local_files", []),
             "summary": result.get("summary", {}),
-            "answer_format": {"remove": True, "note": None},
+            "answer_format": {"remove": True, "remove_non_beverage": True, "note": None},
             "errors": state.get("errors", []),
         }
     )
@@ -288,6 +301,11 @@ def confirm_false_negatives(state: CleaningState) -> Update:
     if isinstance(parsed, list):
         return _retry(state, parsed)
     return {
-        "prospection_qa": {**info, "remove": parsed.remove, "note": parsed.note},
+        "prospection_qa": {
+            **info,
+            "remove": parsed.remove,
+            "remove_non_beverage": parsed.remove_non_beverage,
+            "note": parsed.note,
+        },
         **_ok(),
     }

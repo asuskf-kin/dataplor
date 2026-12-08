@@ -6,14 +6,25 @@ from typing import Any
 PREFILTER_REASONS = {
     "invalid_coordinates": "Coordenadas inválidas o vacías",
     "dropped_by_status": "No activo o no abierto (dataplor_status / open_closed_status)",
+    "non_beverage_category": "Categoría que no vende bebidas (business_category)",
+    "modern_trade": "Canal moderno (cadena o formato moderno)",
     "outside_territory": "Fuera del territorio (GeoJSON)",
     "far_from_client": "Lejos de los clientes del bottler (radio)",
 }
 KEPT_KEYS = ("inside_territory", "near_client")
 
 
-def prefilter_qa(counts: dict[str, int], rows_written: int | None) -> dict[str, Any]:
-    """Removed records by reason and the checks a reviewer needs before uploading."""
+def prefilter_qa(
+    counts: dict[str, int],
+    rows_written: int | None,
+    removed_by_category: dict[str, int] | None = None,
+    removed_modern: dict[str, int] | None = None,
+) -> dict[str, Any]:
+    """Removed records by reason and the checks a reviewer needs before uploading.
+
+    ``removed_by_category`` / ``removed_modern`` break the non-beverage and the
+    modern-trade reasons down by business_category.
+    """
     rows_read = int(counts.get("rows_read", 0))
     kept = next((int(counts[k]) for k in KEPT_KEYS if k in counts), 0)
     removed = {
@@ -42,6 +53,24 @@ def prefilter_qa(counts: dict[str, int], rows_written: int | None) -> dict[str, 
                 "detail": f"archivo {rows_written:,} vs conservados {kept:,}",
             }
         )
+    by_category = _ranked(removed_by_category)
+    if by_category:
+        checks.append(
+            _breakdown_check(
+                "Las categorías sin bebidas suman lo eliminado por categoría",
+                by_category,
+                int(counts.get("non_beverage_category", 0)),
+            )
+        )
+    modern = _ranked(removed_modern)
+    if modern:
+        checks.append(
+            _breakdown_check(
+                "El detalle de canal moderno suma lo eliminado por canal moderno",
+                modern,
+                int(counts.get("modern_trade", 0)),
+            )
+        )
     return {
         "filas_leidas": rows_read,
         "filas_conservadas": kept,
@@ -50,8 +79,25 @@ def prefilter_qa(counts: dict[str, int], rows_written: int | None) -> dict[str, 
         if rows_read
         else 0.0,
         "eliminadas_por_motivo": removed,
+        "eliminadas_por_categoria": by_category,
+        "eliminadas_canal_moderno": modern,
         "checks": checks,
         "qa_ok": all(c["ok"] for c in checks),
+    }
+
+
+def _ranked(values: dict[str, int] | None) -> dict[str, int]:
+    return dict(sorted((values or {}).items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+def _breakdown_check(
+    name: str, breakdown: dict[str, int], removed: int
+) -> dict[str, Any]:
+    listed = sum(breakdown.values())
+    return {
+        "check": name,
+        "ok": listed == removed,
+        "detail": f"{listed:,} en el detalle vs {removed:,} eliminados",
     }
 
 

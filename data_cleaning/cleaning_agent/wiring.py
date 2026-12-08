@@ -6,6 +6,7 @@ from typing import Any
 
 from cleaning_agent.adapters.azure_storage import AzureBlobStorage
 from cleaning_agent.adapters.brand import KinBrand
+from cleaning_agent.adapters.category_report import FileCategoryReport
 from cleaning_agent.adapters.clients_bottler import ClientBottlerValidator
 from cleaning_agent.adapters.datamatch_steps import FileDatamatchSteps
 from cleaning_agent.adapters.dwh_paths import DwhPathResolver
@@ -22,6 +23,7 @@ from cleaning_agent.adapters.prefilters import (
 from cleaning_agent.adapters.priorizacion import PriorizacionSubprocess
 from cleaning_agent.adapters.prospection_qa import FileProspectionQa
 from cleaning_agent.adapters.qa_datamatch import QADatamatchSubprocess
+from cleaning_agent.adapters.sales_priority import SalesPrioritySubprocess
 from cleaning_agent.application.cleaning_catalog import catalog_for
 from cleaning_agent.application.graph.nodes import Dependencies
 from cleaning_agent.domain.models import CleaningMode
@@ -41,6 +43,7 @@ from cleaning_agent.settings import (
     RAW_SETTINGS,
     REGISTRY_SETTINGS,
     REPORT_SETTINGS,
+    SALES_PRIORITY_SETTINGS,
     TERRITORY_SETTINGS,
 )
 
@@ -65,6 +68,7 @@ def client_validator() -> ClientBottlerValidator:
         dwh_paths(),
     )
 
+
 def form_defaults() -> dict[CleaningMode, dict[str, Any]]:
     # raw_csv / output_csv / parquet are filled from the intake of each run
     return {
@@ -78,6 +82,24 @@ def checkpoints_path() -> Path:
     path = PROJECT_ROOT / str(AGENT_SETTINGS["checkpoints"])
     path.parent.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def sales_priority_port(repo_dir: Path | None = None) -> SalesPrioritySubprocess:
+    """The scoring repo (growth potential): repo_dir, or where config.yaml points."""
+    return SalesPrioritySubprocess(
+        repo_dir or (PROJECT_ROOT / str(SALES_PRIORITY_SETTINGS["repo_dir"])).resolve(),
+        PROJECT_ROOT,
+        timeout_s=float(SALES_PRIORITY_SETTINGS["timeout_s"]),
+        code_dir=str(SALES_PRIORITY_SETTINGS["code_dir"]),
+    )
+
+
+def sales_priority_repo_url() -> str:
+    return str(SALES_PRIORITY_SETTINGS.get("repo_url") or "")
+
+
+def datamatch_step_threshold() -> float:
+    return float(DATAMATCH_SETTINGS.get("step_cleanup_threshold", 0.5))
 
 
 def default_dependencies() -> Dependencies:
@@ -112,6 +134,12 @@ def default_dependencies() -> Dependencies:
             PROJECT_ROOT / str(AGENT_SETTINGS["runs_dir"]),
             timeout_s=float(PRIORIZACION_SETTINGS["timeout_s"]),
         ),
+        sales_priority=sales_priority_port(),
+        sales_priority_folder=str(SALES_PRIORITY_SETTINGS["folder"]),
+        sales_priority_channels={
+            str(bottler): dict(channel)
+            for bottler, channel in (SALES_PRIORITY_SETTINGS["channels"] or {}).items()
+        },
         modules_for=partial(catalog_for, nightlife=NIGHTLIFE_SETTINGS),
         raw_container=str(RAW_SETTINGS["container"]),
         front_container=str(RAW_SETTINGS["front_container"]),
@@ -120,6 +148,7 @@ def default_dependencies() -> Dependencies:
         ),
         raw_local_dir=PROJECT_ROOT / str(RAW_SETTINGS["local_dir"]),
         staging=FileLayerStaging(brand, dwh_paths()),
+        category_report=FileCategoryReport(brand),
         gold_package=FileGoldPackage(
             PROJECT_ROOT,
             brand,
@@ -130,6 +159,12 @@ def default_dependencies() -> Dependencies:
         registry_responsible=str(REGISTRY_SETTINGS["responsable"] or ""),
         registry_registered_by=str(REGISTRY_SETTINGS["registrado_por"] or ""),
         gold_client_columns=dict(GOLD_PACKAGE_SETTINGS["client_columns"] or {}),
+        gold_client_columns_by_bottler={
+            str(k): dict(v or {})
+            for k, v in (
+                GOLD_PACKAGE_SETTINGS["client_columns_by_bottler"] or {}
+            ).items()
+        },
         prospection_qa=FileProspectionQa(PROJECT_ROOT, brand),
         datamatch_steps=FileDatamatchSteps(
             PROJECT_ROOT,
@@ -161,9 +196,7 @@ def default_dependencies() -> Dependencies:
                 "dataplor_on_premise_priority_{bottler}_{pais_nombre}/{fecha}",
             )
         ),
-        datamatch_step_threshold=float(
-            DATAMATCH_SETTINGS.get("step_cleanup_threshold", 0.5)
-        ),
+        datamatch_step_threshold=datamatch_step_threshold(),
         patterns=FilePatterns(
             PROJECT_ROOT, PROJECT_ROOT / "cleaning_agent" / "domain" / "patterns"
         ),

@@ -52,12 +52,19 @@ from cleaning_agent.domain.warehouse import Layer, layer_prefix
 PRIORIZACION_ERRORS = (RuntimeError, OSError, ValueError, KeyError)
 
 
-def _guess_config(deps: Dependencies, configs: list[str], country: str) -> str | None:
-    # A YAML of the same country first; otherwise the single-base parameters donor
+def _guess_config(
+    deps: Dependencies, configs: list[str], country: str, bottler: str = ""
+) -> str | None:
+    # The bottler's own YAML first (chile_embonor.yaml, not the first chile_*: CL
+    # Embonor got chile_andina.yaml, 2026-12-04), then one of the same country, then
+    # the single-base parameters donor
     try:
         name = country_name(country).lower()
     except ValueError:
         name = ""
+    own = f"{name}_{bottler.lower()}.yaml"
+    if name and bottler and own in {c.lower() for c in configs}:
+        return next(c for c in configs if c.lower() == own)
     same_country = next(
         (c for c in configs if name and c.lower().startswith(name)), None
     )
@@ -135,7 +142,9 @@ def make_ask_priorizacion(deps: Dependencies) -> NodeFn:
         output_dir = _output_dir(deps, state, today)
         defaults = {
             "run": True,
-            "base_config": _guess_config(deps, configs, state.get("country", "")),
+            "base_config": _guess_config(
+                deps, configs, state.get("country", ""), state.get("bottler", "")
+            ),
             "period": today[:6],
             "input_blob": _default_input(deps, state),
             "output_dir": output_dir,

@@ -23,6 +23,8 @@ from sklearn.neighbors import BallTree
 from cleaning_agent.adapters.streaming.territory import (
     ChunkedWriter,
     active_open_mask,
+    drop_modern_trade,
+    drop_non_beverage,
     extract_coordinates,
     iter_parquet_batches,
     required_columns,
@@ -50,6 +52,8 @@ class ClientProximityConfig:
     only_active_open: bool = True
     batch_size: int = 200_000
     max_batches: int | None = None
+    exclude_non_beverage: bool = True
+    exclude_modern_trade: bool = False
 
     def __post_init__(self) -> None:
         if not self.parquet_files:
@@ -122,13 +126,18 @@ def near_client_mask(
 def filter_dataplor_by_client_proximity(
     config: ClientProximityConfig,
     logger: logging.LoggerAdapter[logging.Logger] | None = None,
+    removed_by_category: Counter[str] | None = None,
+    removed_modern: Counter[str] | None = None,
 ) -> dict[str, int]:
     """Streams the raw Parquet and writes the points near a client to ``output_csv``.
 
+    ``removed_by_category`` / ``removed_modern`` (optional) collect the non-beverage and the
+    modern-trade points per business_category.
+
     Returns:
         Run counts. They always add up:
-        ``rows_read = invalid_coordinates + dropped_by_status
-        + near_client + far_from_client``.
+        ``rows_read = invalid_coordinates + dropped_by_status + non_beverage_category
+        + modern_trade + near_client + far_from_client``.
 
     Raises:
         FileNotFoundError: If the client CSV or a Parquet file is missing.
@@ -158,6 +167,14 @@ def filter_dataplor_by_client_proximity(
                 active_open = active_open_mask(batch)
                 counts["dropped_by_status"] += int((valid & ~active_open).sum())
                 candidates &= active_open
+            if config.exclude_non_beverage:
+                candidates = drop_non_beverage(
+                    batch, candidates, counts, removed_by_category
+                )
+            if config.exclude_modern_trade:
+                candidates = drop_modern_trade(
+                    batch, candidates, counts, removed_modern
+                )
 
             near = near_client_mask(tree, lats, lons, candidates, config.radius_m)
             counts["rows_read"] += batch.num_rows

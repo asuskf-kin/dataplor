@@ -20,6 +20,7 @@ from cleaning_agent.adapters.datamatch_steps import (
 from cleaning_agent.domain.datamatch_steps import (
     KNOWN_CLIENT_REASON,
     LODGING_REASON,
+    NON_BEVERAGE_REASON,
     lodging_rentals,
     lodging_term,
     match_distance_m,
@@ -153,6 +154,25 @@ def test_adapter_writes_reduced_base_matches_json_and_branded_excel(
     assert any(str(f).endswith(yellow) for f in fills)
 
 
+def test_numeric_client_ids_written_as_floats_by_the_front_still_match(
+    tmp_path: Path, step_inputs: DatamatchInputs
+):
+    """The Front writes a numeric client id as "101.0"; the base keeps "101"."""
+    pl.DataFrame(
+        {"id.c": ["101.0", "102.0"], "id.o": ["d1", "d2"], "total_score": ["0.9", "0.2"]}
+    ).write_csv(tmp_path / "final_output.csv")
+    pl.DataFrame({"pos_id": ["101", "102", "103"]}).write_csv(tmp_path / "clientes.csv")
+    out = tmp_path / "paso1"
+
+    result = FileDatamatchSteps(tmp_path, BRAND).run(
+        step_inputs, out, tmp_path, "paso1", 0.5, [], "cid-1"
+    )
+
+    kept = pl.read_csv(out / "clients_bottler_andina_paso1.csv", infer_schema=False)
+    assert kept["pos_id"].to_list() == ["102", "103"]
+    assert result.summary["c_con_match"] == 1
+
+
 def test_rows_in_base_drops_clients_of_an_older_base():
     base = CLIENTS.filter(pl.col("pos_id") != "c4")
 
@@ -265,11 +285,20 @@ def test_prospects_drop_the_dataplor_points_already_matched(tmp_path: Path):
     assert qa["qa_ok"] and qa["eliminadas_por_motivo"] == {KNOWN_CLIENT_REASON: 3}
 
 
-def test_prospects_qa_fails_when_a_matched_point_is_missing_from_the_file():
+def test_prospects_qa_alerts_when_some_matched_points_left_in_the_cleaning():
+    # Datamatch over bronze (2026-12-04): one matched point was already cleaned out
     qa = prospects_qa(rows_in=4, known_ids=3, known_in_file=2, rows_out=2)
 
-    assert not qa["qa_ok"]
+    assert qa["qa_ok"]
     assert [c["ok"] for c in qa["checks"]] == [True, False, True]
+    assert "1 ya habían salido en la limpieza" in qa["checks"][1]["detail"]
+
+
+def test_prospects_qa_fails_when_no_matched_id_is_in_the_file():
+    # Ids that do not line up at all (e.g. "1234567.0" vs "1234567") still block
+    qa = prospects_qa(rows_in=4, known_ids=3, known_in_file=0, rows_out=4)
+
+    assert not qa["qa_ok"]
 
 
 def test_step_csvs_open_aligned_in_excel(tmp_path: Path, step_inputs: DatamatchInputs):
@@ -832,3 +861,74 @@ def test_rejecting_an_id_that_is_not_a_match_stops_the_step(tmp_path: Path):
         FileDatamatchSteps(tmp_path, BRAND).run(
             inputs, tmp_path / "s", tmp_path, "paso1", 0.5, [], "cid-1"
         )
+
+
+def test_prospects_drop_non_beverage_categories_on_request(tmp_path: Path):
+    pl.DataFrame(
+        {
+            "dataplor_id": ["d1", "d2", "d3", "d4"],
+            "name": ["Bar Uno", "Ferreteria Dos", "Cabana Tres", "Ferreteria Cuatro"],
+            "business_category": ["bar", "hardware_store", "cottage", "hardware_store"],
+        }
+    ).write_csv(tmp_path / "cleaned.csv")
+    # d4 is a known client: it leaves as a client, not as a hardware store
+    pl.DataFrame({"id.c": ["c1"], "id.o": ["d4"]}).write_csv(tmp_path / "m1.csv")
+
+    result = FileDatamatchSteps(tmp_path, BRAND).build_prospects(
+        "cleaned.csv",
+        ["m1.csv"],
+        tmp_path / "gold/prospects.csv",
+        non_beverage={"hardware_store": "ferretería", "cottage": "arriendo"},
+    )
+
+    assert result.non_beverage == {"d2": "hardware_store", "d3": "cottage"}
+    kept = pl.read_csv(result.file, infer_schema=False)
+    assert kept["dataplor_id"].to_list() == ["d1"]
+    qa = prospects_qa(
+        result.rows_in,
+        result.known_ids,
+        result.known_in_file,
+        result.rows_out,
+        non_beverage=len(result.non_beverage),
+    )
+    assert qa["qa_ok"]
+    assert qa["eliminadas_por_motivo"] == {KNOWN_CLIENT_REASON: 1, NON_BEVERAGE_REASON: 2}
+
+
+def test_prospects_keep_non_beverage_categories_by_default(tmp_path: Path):
+    pl.DataFrame(
+        {"dataplor_id": ["d1", "d2"], "business_category": ["bar", "hardware_store"]}
+    ).write_csv(tmp_path / "cleaned.csv")
+    pl.DataFrame({"id.c": ["cx"], "id.o": [None]}).write_csv(tmp_path / "m1.csv")
+
+    result = FileDatamatchSteps(tmp_path, BRAND).build_prospects(
+        "cleaned.csv", ["m1.csv"], tmp_path / "gold/prospects.csv"
+    )
+
+    assert result.non_beverage == {} and result.rows_out == 2
+
+
+def test_prospects_keep_points_without_category_when_removing_non_beverage(
+    tmp_path: Path,
+):
+    # A null category used to drop the point from both sides, uncounted (31 rows, CL)
+    pl.DataFrame(
+        {
+            "dataplor_id": ["d1", "d2", "d3"],
+            "name": ["Bar Uno", "Ferreteria Dos", "Local Tres"],
+            "business_category": ["bar", "hardware_store", None],
+        }
+    ).write_csv(tmp_path / "cleaned.csv")
+    pl.DataFrame({"id.c": ["c1"], "id.o": ["zz"]}).write_csv(tmp_path / "m1.csv")
+
+    result = FileDatamatchSteps(tmp_path, BRAND).build_prospects(
+        "cleaned.csv",
+        ["m1.csv"],
+        tmp_path / "gold/prospects.csv",
+        false_negatives={"d9": "cliente"},
+        non_beverage={"hardware_store": "ferretería"},
+    )
+
+    kept = pl.read_csv(result.file, infer_schema=False)
+    assert kept["dataplor_id"].to_list() == ["d1", "d3"]
+    assert result.rows_in == result.rows_out + len(result.non_beverage)

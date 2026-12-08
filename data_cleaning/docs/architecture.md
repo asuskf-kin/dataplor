@@ -14,6 +14,7 @@ cleaning_agent/
     franchises.py        franchise marks
     datamatch_steps.py   Datamatch loop: matched rows, reduced base, prospects QA
     priorizacion.py      priorización names, geo-layer prefix, QA
+    sales_priority.py    sales priority inputs (columns per file), output name, QA
     gold_package.py      priority 1-6, priority order, KO/BOTTLER columns (standard headers, dataplor_id
                          key; region only when known), opportunity tables, deck figures,
                          swapped-coordinates rule, canonical province names
@@ -28,7 +29,8 @@ cleaning_agent/
       nodes.py           Dependencies + intake/cleaning nodes + shared helpers
       warehouse_nodes.py bronze, front, silver, gold, Datamatch loop, prospects
       clients_nodes.py   step 1 bottler: ¿validar clientes? -> validate -> bronze clients
-      franchise_nodes.py · delivery_nodes.py · priorizacion_nodes.py · gold_nodes.py
+      franchise_nodes.py · delivery_nodes.py · priorizacion_nodes.py · gold_nodes.py ·
+      sales_priority_nodes.py
   adapters/            one per port
     azure_storage.py     upload (no re-upload, MD5), download, list (retry + circuit breaker)
     layer_staging.py     local mirror, sidecars (_metadata.json + _qa.html)
@@ -39,6 +41,8 @@ cleaning_agent/
     prospection_map.py   canvas map on Esri Light Gray tiles; H3 res 7/8/9, kin-hexmap palette; KO = hexagons only
     prospecting_deck.py  .pptx renderer (template by shape id)
     priorizacion.py      priorización repo as a subprocess (own venv, own .env)
+    sales_priority.py    scoring repo as a subprocess (this venv) + gold staging
+    sales_priority_runner.py  child process: repo config.py with the run's paths, scripts 1-6 + 8
     brand.py · xlsx_brand.py   Kin brand for HTML, matplotlib and Excel
     assets/prospecting_deck_template.pptx
   entrypoints/         cli.py (start, resume, status, redo, interactive, graph, maps, sidecars), studio.py

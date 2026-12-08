@@ -504,6 +504,8 @@ LODGING_CATEGORY = "lodging"
 LODGING_REASON = "Alojamiento tipo Airbnb / departamento"
 # Prospects the prospection QA found to be bottler clients (removed on the person's OK)
 FALSE_NEGATIVE_REASON = "Cliente del bottler según el QA de prospección (falso negativo)"
+# Prospects in a business_category the prospection QA marked as not selling beverages
+NON_BEVERAGE_REASON = "Categoría que no vende bebidas (QA de prospección)"
 # The removed rentals are written next to the prospects with this suffix (never the
 # priorización input, which is the prospects CSV itself)
 LODGING_FILE_SUFFIX = "_eliminados_alojamiento_airbnb"
@@ -564,13 +566,16 @@ def prospects_qa(
     territory_label: str = "",
     lodging: int = 0,
     false_negatives: int = 0,
+    non_beverage: int = 0,
 ) -> dict[str, Any]:
     """Counts of the prospects file and the checks a reviewer needs before gold.
 
     ``outside`` counts the points dropped for being out of territory that were not
     already clients (a point is counted once, as a client first); ``lodging`` the
     Airbnb / apartment points dropped after both; ``false_negatives`` the clients the
-    prospection QA found among the prospects and the person chose to remove.
+    prospection QA found among the prospects and the person chose to remove;
+    ``non_beverage`` the prospects left in a category the QA marked as not selling
+    beverages, when the person chose to remove them.
     """
     removed = rows_in - rows_out
     territory = f"{TERRITORY_REASON} ({territory_label})" if territory_label else TERRITORY_REASON
@@ -579,19 +584,31 @@ def prospects_qa(
         + (f" + {outside:,} fuera de territorio" if outside else "")
         + (f" + {lodging:,} alojamiento tipo Airbnb" if lodging else "")
         + (f" + {false_negatives:,} falsos negativos (QA)" if false_negatives else "")
+        + (f" + {non_beverage:,} sin venta de bebidas (QA)" if non_beverage else "")
     )
     checks = [
         {
             "check": "Los conteos cuadran (entrada = clientes conocidos + fuera de "
-            "territorio + alojamiento tipo Airbnb + falsos negativos + prospectos)",
+            "territorio + alojamiento tipo Airbnb + falsos negativos + sin venta de "
+            "bebidas + prospectos)",
             "ok": rows_in == removed + rows_out
-            and removed == known_in_file + outside + lodging + false_negatives,
+            and removed
+            == known_in_file + outside + lodging + false_negatives + non_beverage,
             "detail": f"{rows_in:,} = {parts} + {rows_out:,}",
         },
         {
             "check": "Todos los puntos con match están en el archivo limpio",
             "ok": known_in_file == known_ids,
-            "detail": f"{known_in_file:,} de {known_ids:,} ids con match",
+            "detail": f"{known_in_file:,} de {known_ids:,} ids con match"
+            + (
+                f"; {known_ids - known_in_file:,} ya habían salido en la limpieza"
+                if known_in_file < known_ids
+                else ""
+            ),
+            # Only an alert when part of the ids match: a Datamatch run over bronze has
+            # points the cleaning already removed (user, 2026-12-04). No id found at all
+            # means the ids do not line up (e.g. the Front's "1234567.0"): that blocks
+            "bloqueante": known_ids > 0 and known_in_file == 0,
         },
         {
             "check": "Quedó al menos un prospecto",
@@ -611,9 +628,10 @@ def prospects_qa(
                 (territory, outside),
                 (LODGING_REASON, lodging),
                 (FALSE_NEGATIVE_REASON, false_negatives),
+                (NON_BEVERAGE_REASON, non_beverage),
             )
             if v
         },
         "checks": checks,
-        "qa_ok": all(c["ok"] for c in checks),
+        "qa_ok": all(c["ok"] or not c.get("bloqueante", True) for c in checks),
     }
