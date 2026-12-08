@@ -235,6 +235,7 @@ def generate_executive_report(
     known_step: str = DATAMATCH_STEP,
     lodging_rentals: Mapping[str, str] | None = None,
     upstream: Sequence[tuple[str, int]] | None = None,
+    formats: Sequence[str] = ("html", "xlsx", "pdf"),
 ) -> ExecutiveReportResult:
     """Builds the executive report of one cleaning run and writes it into ``out_dir``.
 
@@ -317,7 +318,7 @@ def generate_executive_report(
     brand = brand or KinBrand(BUNDLED_ASSETS_DIR)
     theme = _Theme.from_brand(brand)
     logo_png = brand.logo_png(LOGO_FORMAL_LIGHT)
-    if logo_png is None:
+    if logo_png is None and "pdf" in formats:
         log.warning(
             "Logo omitido del PDF: falta el rasterizador 'cairosvg' para %s "
             "(la marca prohíbe redibujarlo).",
@@ -333,28 +334,31 @@ def generate_executive_report(
         )
         if channel_file is not None:
             files.append(channel_file)
-        excel_dir = xlsx_dir or out_dir
-        excel_dir.mkdir(parents=True, exist_ok=True)
-        xlsx = _export_categories_xlsx(
-            excel_dir / f"{base_name}.xlsx", data, meta, log, theme
-        )
-        if xlsx is not None:
-            files.append(xlsx)
+        # Only the formats chosen in the plan (user, 2026-12-03); HTML is always written
+        if "xlsx" in formats:
+            excel_dir = xlsx_dir or out_dir
+            excel_dir.mkdir(parents=True, exist_ok=True)
+            xlsx = _export_categories_xlsx(
+                excel_dir / f"{base_name}.xlsx", data, meta, log, theme
+            )
+            if xlsx is not None:
+                files.append(xlsx)
         # Warnings travel with the report (HTML/PDF) so readers see the caveats.
         content.warnings = list(warnings)
         files.append(
             _export_html(out_dir / f"{base_name}.html", data, content, meta, brand)
         )
-        files.append(
-            _export_pdf(
-                out_dir / f"{base_name}.pdf",
-                data,
-                content,
-                meta,
-                theme,
-                logo_png,
+        if "pdf" in formats:
+            files.append(
+                _export_pdf(
+                    out_dir / f"{base_name}.pdf",
+                    data,
+                    content,
+                    meta,
+                    theme,
+                    logo_png,
+                )
             )
-        )
 
     for warning in warnings:
         log.warning(warning)

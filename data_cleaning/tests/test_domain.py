@@ -33,6 +33,7 @@ def test_intake_normalises_country_and_validates_choices():
             "bottler": "Centro Pacifico",
             "channel": "moderno",
             "premise": "ambos",
+            "alcance": "Coyoacán nocturnos",
             "dataplor_raw": "data/raw/mx/part-*.parquet",
         }
     )
@@ -166,3 +167,29 @@ def test_priorizacion_qa_needs_same_rows_and_the_geo_columns():
     broken = priorizacion_qa(10, 10, 9, ["hex_id"])
     assert [c["ok"] for c in broken["checks"]] == [True, False, False]
     assert not priorizacion_qa(10, 11, 11, list(GEO_COLUMNS))["qa_ok"]
+
+
+def test_scope_is_explicit_zone_and_segment():
+    from cleaning_agent.domain.warehouse import Layer, layer_prefix, scope_folder
+
+    # A date-only folder made a zone's base look like all the bottler's clients
+    assert scope_folder("Coyoacán Nocturnos") == "coyoacan_nocturnos"
+    assert scope_folder("oxxo-estandar-all") == "oxxo_estandar_all"
+    for vague in ("coyoacan", "todos", "clientes_todos", "all_data", "20261203"):
+        with pytest.raises(ValueError):
+            scope_folder(vague)
+    template = "{layer}/ko/{pais}/{bottler}/dataplor/{alcance}/{fecha}"
+    assert (
+        layer_prefix(Layer.SILVER, "mx", "Femsa", "20261202", template, "coyoacan_nocturnos")
+        == "silver/ko/mx/femsa/dataplor/coyoacan_nocturnos/20261202"
+    )
+    # Runs started before the rule keep their folder
+    assert (
+        layer_prefix(Layer.SILVER, "mx", "Femsa", "20261202", template)
+        == "silver/ko/mx/femsa/dataplor/20261202"
+    )
+    with pytest.raises(ValidationError):
+        IntakeAnswer.model_validate(
+            {"country": "mx", "bottler": "Femsa", "channel": "tradicional",
+             "premise": "ambos", "alcance": "todos", "dataplor_raw": "x.parquet"}
+        )

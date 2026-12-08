@@ -38,15 +38,14 @@ from cleaning_agent.domain.datamatch_thresholds import (
     score_grid,
     valleys,
 )
-from cleaning_agent.domain.front_datamatch import client_col, prospect_col
 
 MARGINAL_ROWS = 10
-# Front output: ".c" = Dataplor (prospect), ".o" = bottler client (front_datamatch.py)
+# Front output: who is in .c and .o depends on the run's mode (domain/datamatch_steps.py)
 PAIR_COLUMNS = (
-    (prospect_col("name"), "nombre Dataplor"),
-    (client_col("name"), "nombre cliente"),
-    (prospect_col("address"), "dirección Dataplor"),
-    (client_col("address"), "dirección cliente"),
+    ("name.c", "nombre .c"),
+    ("name.o", "nombre .o"),
+    ("address.c", "dirección .c"),
+    ("address.o", "dirección .o"),
 )
 PAGE_EXTRA_CSS = """
 .charts img{display:block;width:100%;height:auto;border-radius:var(--ka-radius-box);margin:0 0 1rem}
@@ -288,7 +287,7 @@ def threshold_page(
     if distance_only and max_distance_m is not None and near is not None:
         rule_note = (
             f'<p class="alert">Este paso usa solo la regla de distancia: salen '
-            f"{int((near <= max_distance_m).sum()):,} clientes con su candidato a "
+            f"{int((near <= max_distance_m).sum()):,} filas .c con su candidato .o a "
             f"{max_distance_m:g} m o menos y el umbral no saca a nadie. Los escenarios "
             "muestran lo que haría cada umbral si se usara.</p>"
         )
@@ -296,7 +295,7 @@ def threshold_page(
         extra = int(((near <= max_distance_m) & ~(scores > current)).sum())
         rule_note = (
             f'<p class="alert">Regla de distancia activa: además de los que pasan el umbral, '
-            f"{extra:,} clientes con su candidato a {max_distance_m:g} m o menos cuentan como "
+            f"{extra:,} filas .c con su candidato .o a {max_distance_m:g} m o menos cuentan como "
             "match y salen de la base. Los escenarios de abajo muestran solo el efecto del "
             "umbral.</p>"
         )
@@ -345,7 +344,7 @@ lugar, el umbral es seguro; si no, sube un escalón.</p>
 </section>
 <section class="card"><h2>Cómo aplicar otro umbral</h2>
 <p>{esc(apply_hint)}</p>
-<p>Esta página trae nombres y direcciones de clientes: es solo para revisión interna y no se sube a Azure.</p>
+<p>Esta página trae nombres y direcciones de clientes del bottler: es solo para revisión interna y no se sube a Azure.</p>
 </section>"""
     return _page(brand, client, folder, n_total, scores.size, current, body, int((scores > current).sum()))
 
@@ -379,7 +378,7 @@ def _page(
 <p class="eyebrow">Datamatch · {esc(client)} · {esc(folder)} · umbral</p>
 <h1>¿Qué umbral usar en este paso?</h1>
 <p class="sub">Escenarios, curvas y los pares más justos de cada umbral para decidir desde qué
-total_score un cliente ya tiene su punto Dataplor. Hoy el paso usa total_score &gt; {esc(current)}.</p>
+total_score una fila .c ya tiene su match en .o. Hoy el paso usa total_score &gt; {esc(current)}.</p>
 </section>
 <div class="stats">{stats}</div>
 {body}

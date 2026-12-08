@@ -1,10 +1,18 @@
-"""Datamatch steps: an iterative loop between the Front and the agent (user, 2026-11-11).
+"""Datamatch steps: a loop between the Front and the agent (user, 2026-11-11).
 
-Each step the person runs Datamatch in the Front (client base vs cleaned Dataplor) with
-a JSON of parameters. The clients that already found their Dataplor point
-(``total_score`` above the cleanup threshold) leave the client base, and the reduced
-base is uploaded so the next step only matches the clients still missing. The loop
-ends when the person says so; then the run continues with the prospecting steps.
+The Front's Datamatch is a weighted left join: every row of the base in ``.c`` keeps
+its best candidate of ``.o`` (a ``.o`` may serve several ``.c``). Who sits on each side
+is asked every run (user, 2026-12-03), never assumed:
+
+- ``entity_resolution`` (default): Dataplor in ``.c``, the bottler's clients in ``.o``.
+  A Dataplor points with no match is a new point of sale; one pass is enough.
+- ``iteracion``: clients in ``.c``, Dataplor in ``.o``. The matched clients leave the base
+  step after step; the Dataplor points nobody took are the prospect list.
+- ``enriquecimiento``: the same sides as ``iteracion``; the deliverable is each client
+  with its Dataplor match.
+
+Each step drops the ``.c`` rows that found their match (``total_score`` above the
+threshold) and uploads the rest as the ``.c`` base of an optional next step.
 
 Pure functions: DataFrames in, DataFrames and plain dicts out.
 """
@@ -19,6 +27,74 @@ SAFE_FOLDER = re.compile(r"[^a-z0-9_-]+")
 SCORE_BIN_WIDTH = 0.05
 
 
+ENTITY_RESOLUTION = "entity_resolution"
+ITERATION = "iteracion"
+ENRICHMENT = "enriquecimiento"
+DATAPLOR_LABEL = "dataplor"
+CLIENTS_LABEL = "clientes del bottler"
+# Dataplor id of each match, whatever side Dataplor was on: the prospects and the
+# prospection QA read it (older match files only have id.o, Dataplor of that time)
+DATAPLOR_ID_COL = "dataplor_id"
+LEGACY_DATAPLOR_ID_COL = "id.o"
+
+
+def dataplor_in_c(mode: str) -> bool:
+    """Whether Dataplor is the ``.c`` base (entity resolution) or the ``.o`` options."""
+    return mode == ENTITY_RESOLUTION
+
+
+def side_labels(mode: str) -> dict[str, str]:
+    """What each side of the Front holds in this mode, for questions and QA pages."""
+    if dataplor_in_c(mode):
+        return {"c": DATAPLOR_LABEL, "o": CLIENTS_LABEL}
+    return {"c": CLIENTS_LABEL, "o": DATAPLOR_LABEL}
+
+
+def step_count(step: dict[str, Any], key: str) -> int:
+    """``inicio`` / ``con_match`` / ``restantes`` of a step (``.c`` rows).
+
+    Steps before 2026-12-03 stored them as ``clientes_*``: the ``.c`` base was always the
+    client base then."""
+    value = step.get(f"c_{key}", step.get(f"clientes_{key}", 0))
+    return int(str(value))
+
+
+def _file_name(path: str) -> str:
+    return path.replace("\\", "/").rsplit("/", 1)[-1].lower()
+
+
+def check_sides(
+    params: dict[str, Any], mode: str, base_file: str, clients_file: str
+) -> None:
+    """Fails when the step JSON put the bottler's clients on the side this mode does not.
+
+    The Front's JSON names the file of each side (``client`` = ``.c``, ``options`` =
+    ``.o``). Running the wrong mode would compute prospects from the wrong side, so a
+    mismatch stops the step instead of producing a plausible but wrong list."""
+    c_path = str((params.get("client") or {}).get("file_path") or "")
+    o_path = str((params.get("options") or {}).get("file_path") or "")
+    clients = _file_name(clients_file)
+    if not clients:
+        return
+    sides = side_labels(mode)
+    swapped = (
+        (dataplor_in_c(mode) and c_path and _file_name(c_path) == clients)
+        or (not dataplor_in_c(mode) and o_path and _file_name(o_path) == clients)
+    )
+    if swapped:
+        raise ValueError(
+            f"the step JSON puts the client base ({clients}) on the other side: in mode "
+            f"{mode} .c is {sides['c']} and .o is {sides['o']}. Pick the mode that "
+            f"matches how the Front ran (base .c: {_file_name(base_file)})"
+        )
+
+
+def dataplor_ids(matches: pl.DataFrame) -> pl.DataFrame:
+    """Dataplor id of each match (``dataplor_id``; ``id.o`` in files before 2026-12-03)."""
+    column = DATAPLOR_ID_COL if DATAPLOR_ID_COL in matches.columns else LEGACY_DATAPLOR_ID_COL
+    return matches.select(pl.col(column).cast(pl.Utf8).alias(DATAPLOR_ID_COL))
+
+
 def step_folder(step_json: str, step_number: int) -> str:
     """Folder of one step: the JSON's file name (``paso1.json`` -> ``paso1``)."""
     stem = step_json.replace("\\", "/").rsplit("/", 1)[-1].rsplit(".", 1)[0]
@@ -26,7 +102,7 @@ def step_folder(step_json: str, step_number: int) -> str:
     return cleaned or f"paso{step_number}"
 
 
-# Why a client counts as found, in the matches file when a distance rule is on
+# Why a .c row counts as matched, in the matches file when a distance rule is on
 MATCH_RULE_COL = "match_por"
 RULE_SCORE = "score"
 RULE_DISTANCE = "distancia"
@@ -43,8 +119,8 @@ def matched_rows(
 ) -> pl.DataFrame:
     """Datamatch rows whose score is strictly above the threshold (null = no match).
 
-    With ``max_distance_m`` a client whose Dataplor candidate is that close also counts
-    as found whatever its score (user, 2026-11-23: "tomar como match a los clientes que
+    With ``max_distance_m`` a .c row whose .o candidate is that close also counts
+    as matched whatever its score (user, 2026-11-23: "tomar como match a los clientes que
     están a 25 metros o menos"); ``match_por`` says which rule found each one.
     ``score_rule=False`` keeps only the distance rule (user, 2026-11-23: "solo los
     match por distancia").
@@ -81,7 +157,7 @@ def match_causes(
     distance_m: pl.Series | None = None,
     max_distance_m: float | None = None,
 ) -> pl.DataFrame:
-    """Adds ``causa``: why each client left the base, readable and without client data.
+    """Adds ``causa``: why each .c row left the base, readable and without client data.
 
     User, 2026-11-23: "añade la causa para saber por qué se fueron". Values carry only
     the score or the distance and the rule (no comma, so the CSV needs no quotes).
@@ -112,29 +188,29 @@ def match_causes(
 
 def rows_in_base(
     datamatch: pl.DataFrame,
-    match_client_col: str,
-    clients: pl.DataFrame,
-    client_id_col: str,
+    match_c_col: str,
+    c_base: pl.DataFrame,
+    c_id_col: str,
 ) -> tuple[pl.DataFrame, int]:
-    """Datamatch rows whose client is in this step's base, and how many clients were not.
+    """Datamatch rows whose .c id is in this step's .c base, and how many were not.
 
-    For a step the Front ran with an older (larger) base: the clients already found in
+    For a step the Front ran with an older (larger) .c base: the rows already matched in
     a previous step come back in its result and would be counted twice. Dropping them
     keeps the step's counts honest without rerunning the Front (user, 2026-11-23).
     """
-    base = clients.get_column(client_id_col).cast(pl.Utf8).implode()
-    in_base = pl.col(match_client_col).cast(pl.Utf8).is_in(base)
+    base = c_base.get_column(c_id_col).cast(pl.Utf8).implode()
+    in_base = pl.col(match_c_col).cast(pl.Utf8).is_in(base)
     outside = (
-        datamatch.filter(~in_base).get_column(match_client_col).drop_nulls().n_unique()
+        datamatch.filter(~in_base).get_column(match_c_col).drop_nulls().n_unique()
     )
     return datamatch.filter(in_base), int(outside)
 
 
-def remaining_clients(
-    clients: pl.DataFrame, client_id_col: str, matched_ids: pl.Series
+def remaining_c_rows(
+    c_base: pl.DataFrame, c_id_col: str, matched_ids: pl.Series
 ) -> pl.DataFrame:
-    """The client base without the clients that already have their match."""
-    return clients.filter(~pl.col(client_id_col).is_in(matched_ids.implode()))
+    """The .c base without the rows that already have their match."""
+    return c_base.filter(~pl.col(c_id_col).is_in(matched_ids.implode()))
 
 
 def score_bins(
@@ -159,9 +235,9 @@ def score_bins(
 
 
 def step_summary(
-    clients_in: int,
+    c_in: int,
     matched: pl.DataFrame,
-    clients_out: int,
+    c_out: int,
     score_col: str,
     threshold: float,
     max_distance_m: float | None = None,
@@ -181,14 +257,14 @@ def step_summary(
         .to_list()
     )
     summary: dict[str, Any] = {
-        "clientes_inicio": clients_in,
-        "clientes_con_match": found,
-        "clientes_restantes": clients_out,
-        "pct_encontrado": round(found / clients_in * 100, 2) if clients_in else 0.0,
+        "c_inicio": c_in,
+        "c_con_match": found,
+        "c_restantes": c_out,
+        "pct_encontrado": round(found / c_in * 100, 2) if c_in else 0.0,
         "umbral_limpieza": threshold,
         "score_min": min(scores) if scores else None,
         "score_max": max(scores) if scores else None,
-        "cuadra": clients_in == found + clients_out,
+        "cuadra": c_in == found + c_out,
     }
     if max_distance_m is not None:
         summary |= {
@@ -213,7 +289,7 @@ EARTH_RADIUS_M = 6_371_008.8
 def match_distance_m(
     matched: pl.DataFrame, lat_c: str, lon_c: str, lat_o: str, lon_o: str
 ) -> pl.Series | None:
-    """Haversine metres between the client and its Dataplor point (None without coords).
+    """Haversine metres between each .c row and its .o candidate (None without coords).
 
     Recomputed instead of reading the Front's ``distance`` column, whose unit changed
     between Front versions (metres, then km).
@@ -292,27 +368,32 @@ def _repeated(matched: pl.DataFrame, col: str) -> int:
 def match_quality(
     matched: pl.DataFrame,
     distance_m: pl.Series | None,
-    client_col: str,
-    dataplor_col: str,
+    c_col: str,
+    o_col: str,
     score_col: str,
     threshold: float,
     max_distance_m: float | None = None,
     taken_before: pl.Series | None = None,
+    o_can_repeat: bool = False,
 ) -> dict[str, Any]:
     """How trustworthy the matches of one step are: distance, text evidence, duplicates.
 
-    ``max_distance_m``: clients found by the distance rule (``match_por``) are checked
-    against that distance instead of the score threshold. ``taken_before``: Dataplor
-    ids matched in earlier steps of the cycle; the Front does not know them, so a later
-    step could give one of those points to another client.
+    ``c_col`` / ``o_col`` are the ``.c`` / ``.o`` id columns. With Dataplor in ``.c``
+    (``o_can_repeat``) one client serving several Dataplor points is expected
+    (the same outlet written twice): it is counted, not failed (user, 2026-12-03).
+
+    ``max_distance_m``: .c rows matched by the distance rule (``match_por``) are checked
+    against that distance instead of the score threshold. ``taken_before``: .o ids
+    matched in earlier steps of the cycle; the Front does not know them, so a later
+    step could give one of those options to another .c row.
     Only counts leave this function: no client name, address or coordinate.
     """
     total = matched.height
     distances = _distance_bands(distance_m) if distance_m is not None else []
     median = distance_m.drop_nulls().median() if distance_m is not None else None
     evidence = _text_evidence(matched)
-    repeated_dataplor = _repeated(matched, dataplor_col)
-    repeated_clients = _repeated(matched, client_col)
+    repeated_o = _repeated(matched, o_col)
+    repeated_c = _repeated(matched, c_col)
     by_rule = (
         matched.get_column(MATCH_RULE_COL)
         if MATCH_RULE_COL in matched.columns
@@ -324,14 +405,21 @@ def match_quality(
     n_score = int(is_score.sum())
     checks = [
         {
-            "check": "Ningún cliente aparece dos veces en los matches",
-            "ok": repeated_clients == 0,
-            "detail": f"{repeated_clients:,} repetidos",
+            "check": "Ninguna fila .c aparece dos veces en los matches",
+            "ok": repeated_c == 0,
+            "detail": f"{repeated_c:,} repetidos",
         },
         {
             "check": "Ningún punto Dataplor quedó asignado a más de un cliente",
-            "ok": repeated_dataplor == 0,
-            "detail": f"{repeated_dataplor:,} repetidos",
+            "ok": repeated_o == 0,
+            "detail": f"{repeated_o:,} repetidos",
+        }
+        if not o_can_repeat
+        else {
+            "check": "Clientes (.o) que son el match de más de un punto Dataplor "
+            "(informativo: el mismo local escrito dos veces)",
+            "ok": True,
+            "detail": f"{repeated_o:,} repeticiones",
         },
         {
             "check": f"Los matches por score están entre el umbral ({threshold}) y 1",
@@ -349,9 +437,9 @@ def match_quality(
                 "detail": f"{within:,} de {near.size:,}",
             }
         )
-    if taken_before is not None and dataplor_col in matched.columns:
+    if taken_before is not None and o_col in matched.columns and not o_can_repeat:
         again = int(
-            matched.get_column(dataplor_col)
+            matched.get_column(o_col)
             .drop_nulls()
             .is_in(taken_before.drop_nulls().implode())
             .sum()
@@ -387,8 +475,8 @@ def match_quality(
         else None,
         "por_distancia": distances,
         "por_evidencia": evidence,
-        "dataplor_repetidos": repeated_dataplor,
-        "clientes_repetidos": repeated_clients,
+        "o_repetidos": repeated_o,
+        "c_repetidos": repeated_c,
         "alertas": alerts,
         "checks": checks,
         "qa_ok": all(c["ok"] for c in checks),

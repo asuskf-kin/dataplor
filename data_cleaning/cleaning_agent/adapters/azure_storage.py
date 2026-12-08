@@ -1,11 +1,8 @@
 """StoragePort adapter: Azure Blob Storage.
 
-Credentials come ONLY from the environment (see .env.example):
-- ``AZURE_STORAGE_ACCOUNT_URL`` (preferred): authenticated with DefaultAzureCredential
-  (``az login``, managed identity...), so no secret is stored anywhere.
-- ``AZURE_STORAGE_CONNECTION_STRING``: fallback for environments without Azure AD.
-
-Never copy the key-in-code helpers (``azure_utils.py``) from other repositories.
+Authentication is Azure AD only: ``AZURE_STORAGE_ACCOUNT_URL`` (environment or .env, see
+.env.example) plus DefaultAzureCredential (``az login``, managed identity...). No secret
+is stored anywhere; the person needs the "Storage Blob Data Contributor" role.
 """
 
 import fnmatch
@@ -28,7 +25,6 @@ from cleaning_agent.domain.storage_errors import BlobExistsError
 logger = logging.getLogger(__name__)
 
 ACCOUNT_URL_ENV = "AZURE_STORAGE_ACCOUNT_URL"
-CONNECTION_STRING_ENV = "AZURE_STORAGE_CONNECTION_STRING"
 
 
 class StorageNotConfiguredError(RuntimeError):
@@ -65,36 +61,23 @@ class AzureBlobStorage:
         self.breaker = breaker or CircuitBreaker("azure-blob", failure_threshold=3)
 
     def is_configured(self) -> bool:
-        return bool(
-            os.environ.get(ACCOUNT_URL_ENV) or os.environ.get(CONNECTION_STRING_ENV)
-        )
+        return bool(os.environ.get(ACCOUNT_URL_ENV, "").strip())
 
     def _client(self) -> BlobServiceClient:
-        retry = ExponentialRetry(retry_total=self.max_attempts, initial_backoff=2)
-        timeout = int(self.timeout_s)
         account_url = os.environ.get(ACCOUNT_URL_ENV, "").strip()
-        if account_url:
-            if not account_url.startswith("https://"):
-                raise StorageNotConfiguredError(
-                    f"{ACCOUNT_URL_ENV} must start with https://"
-                )
-            return BlobServiceClient(
-                account_url,
-                credential=DefaultAzureCredential(),
-                retry_policy=retry,
-                connection_timeout=timeout,
-                read_timeout=timeout,
+        if not account_url:
+            raise StorageNotConfiguredError(
+                f"Set {ACCOUNT_URL_ENV} and run `az login` to use Azure"
             )
-        connection_string = os.environ.get(CONNECTION_STRING_ENV, "").strip()
-        if connection_string:
-            return BlobServiceClient.from_connection_string(
-                connection_string,
-                retry_policy=retry,
-                connection_timeout=timeout,
-                read_timeout=timeout,
-            )
-        raise StorageNotConfiguredError(
-            f"Set {ACCOUNT_URL_ENV} (recommended) or {CONNECTION_STRING_ENV} to upload to Azure"
+        if not account_url.startswith("https://"):
+            raise StorageNotConfiguredError(f"{ACCOUNT_URL_ENV} must start with https://")
+        timeout = int(self.timeout_s)
+        return BlobServiceClient(
+            account_url,
+            credential=DefaultAzureCredential(),
+            retry_policy=ExponentialRetry(retry_total=self.max_attempts, initial_backoff=2),
+            connection_timeout=timeout,
+            read_timeout=timeout,
         )
 
     def upload(

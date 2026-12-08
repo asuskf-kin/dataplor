@@ -1,6 +1,6 @@
 """Results deck of a prospecting run, filled into the Kin prospecting template.
 
-The template (``assets/prospecting_deck_template.pptx``) is the approved Golfo deck with
+The template (``assets/prospecting_deck_template.pptx``) is the standardized deck (approved delivery deck) with
 every client-specific text, number and image replaced by placeholders (see
 ``scripts/build_prospecting_deck_template.py``). Here each slide is filled by shape id:
 text keeps the run formatting of the template, tables keep their cell style, the
@@ -51,7 +51,7 @@ PREVIEWS = (
 
 
 def es_int(value: float) -> str:
-    """1767 -> 1.767 (Spanish thousands separator, as the Golfo deck)."""
+    """1767 -> 1.767 (Spanish thousands separator, as the standardized deck)."""
     return f"{round(value):,}".replace(",", ".")
 
 
@@ -267,7 +267,7 @@ def _hex_map_image(brand: KinBrand, prospects: pl.DataFrame, city: str) -> bytes
 
 # --- the deck -----------------------------------------------------------------------
 def category_label(category: str) -> str:
-    """ice_cream_shop -> Ice Cream Shop (how the Golfo deck shows categories)."""
+    """ice_cream_shop -> Ice Cream Shop (how the standardized deck shows categories)."""
     return category.replace("_", " ").strip().title() if category else category
 
 

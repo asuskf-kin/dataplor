@@ -36,6 +36,8 @@ class CleaningState(TypedDict, total=False):
     bottler: str
     channel: str
     premise: str
+    # Zone + segment of the run (e.g. coyoacan_nocturnos): a folder in every DWH path
+    alcance: str
     raw_local: str | None
 
     # Human answers (validated)
@@ -43,6 +45,8 @@ class CleaningState(TypedDict, total=False):
     inputs: dict[str, object] | None
     modules: list[int]
     plan_notes: list[str]
+    # Executive report formats chosen in the plan (html_excel | html | todos)
+    report_formats: str
     note: str | None
 
     # Validation loop of the current question (reset after a valid answer)
@@ -61,6 +65,10 @@ class CleaningState(TypedDict, total=False):
     report_path: str | None
     summary: dict[str, object] | None
     output_path: str | None
+    # DWH address of the silver CSV (Datamatch input in the Front)
+    silver_file: str | None
+    # Datamatch files as the person gave them (DWH addresses), before the local mirror
+    datamatch_origen: dict[str, str]
 
     # Delivery: Datamatch (Front) -> QA -> Azure
     run_datamatch: bool | None

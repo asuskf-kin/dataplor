@@ -13,8 +13,8 @@ questions loses nothing; ``resume`` continues the same thread.
     uv run python -m cleaning_agent status --thread <id>
     uv run python -m cleaning_agent interactive
     uv run python -m cleaning_agent graph          # Mermaid diagram
-    uv run python -m cleaning_agent maps --thread <id> --gold-dir data/gold/ko/<pais>/<bottler>/prospecting-data/<fecha>
-    uv run python -m cleaning_agent sidecars --thread <id> --gold-dir data/gold/ko/<pais>/<bottler>/prospecting-data/<fecha>
+    uv run python -m cleaning_agent maps --thread <id> --gold-dir data/gold/ko/<pais>/<bottler>/prospection/<fecha>
+    uv run python -m cleaning_agent sidecars --thread <id> --gold-dir data/gold/ko/<pais>/<bottler>/prospection/<fecha>
 """
 
 import argparse
@@ -45,6 +45,7 @@ from cleaning_agent.application.graph.gold_nodes import (
 )
 from cleaning_agent.application.graph.progress import progress_markdown, step_view
 from cleaning_agent.application.graph.state import CleaningState
+from cleaning_agent.domain.datamatch_policy import developer_alerts
 from cleaning_agent.domain.lineage import StageRecord
 from cleaning_agent.domain.models import DatamatchInputs
 from cleaning_agent.domain.warehouse import Layer, layer_prefix
@@ -59,6 +60,7 @@ DATAMATCH_RULES = {
     "solo_distancia",
     "enfoque",
     "filtrar_a_base",
+    "rechazar_matches",
 }
 THREAD_ID_MAX = 100
 
@@ -116,6 +118,8 @@ def describe(
         "thread_id": thread_id,
         "status": status,
         "current_step": current,
+        # Shown by the driver every turn and on top of PROGRESS.md (team only)
+        "alertas_desarrollador": developer_alerts(values),
         "steps": steps,
         "interrupt": pending,
         "error": values.get("error"),
@@ -169,7 +173,10 @@ def save_progress(view: dict[str, Any]) -> None:
     )
     (folder / "PROGRESS.md").write_text(
         progress_markdown(
-            str(view["thread_id"]), str(view["status"]), view.get("steps") or []
+            str(view["thread_id"]),
+            str(view["status"]),
+            view.get("steps") or [],
+            [str(a) for a in view.get("alertas_desarrollador") or []],
         ),
         encoding="utf-8",
     )
@@ -393,6 +400,7 @@ def run_sidecars(
         run_state.get("bottler", ""),
         today,
         deps.prospects_template,
+        alcance=str(run_state.get("alcance") or ""),
     )
     with tempfile.TemporaryDirectory(prefix="gold_sidecars_") as tmp:
         scratch = Path(tmp)
@@ -460,8 +468,8 @@ def main(argv: list[str] | None = None) -> int:
         reconfigure = getattr(stream, "reconfigure", None)
         if reconfigure:
             reconfigure(encoding="utf-8")
-    # Credentials (AZURE_STORAGE_CONNECTION_STRING) come from the environment or the
-    # project's .env; values already in the environment win and nothing is printed
+    # AZURE_STORAGE_ACCOUNT_URL comes from the environment or the project's .env (values
+    # already in the environment win); the identity itself is az login, never a secret
     load_dotenv(PROJECT_ROOT / ".env", override=False)
     # The Azure SDK logs every HTTP request at INFO; keep the agent's own log readable
     logging.getLogger("azure").setLevel(logging.WARNING)
@@ -520,6 +528,11 @@ def main(argv: list[str] | None = None) -> int:
     clean.add_argument("--bottler", required=True, help="p. ej. andina")
     clean.add_argument("--fecha", help="yyyymmdd de la carpeta destino (hoy por defecto)")
     clean.add_argument(
+        "--alcance",
+        required=True,
+        help="Zona y segmento de la base, p. ej. coyoacan_nocturnos (va en la ruta y el nombre)",
+    )
+    clean.add_argument(
         "--canal",
         default="todos",
         choices=["todos", "tradicional", "moderno", "ambos"],
@@ -532,7 +545,7 @@ def main(argv: list[str] | None = None) -> int:
     maps.add_argument(
         "--gold-dir",
         required=True,
-        help="Package folder, e.g. data/gold/ko/ar/andina/prospecting-data/20261111",
+        help="Package folder, e.g. data/gold/ko/ar/andina/prospection/20261111",
     )
     sidecars = sub.add_parser(
         "sidecars",
@@ -542,7 +555,7 @@ def main(argv: list[str] | None = None) -> int:
     sidecars.add_argument(
         "--gold-dir",
         required=True,
-        help="Package folder, e.g. data/gold/ko/ar/andina/prospecting-data/20261123",
+        help="Package folder, e.g. data/gold/ko/ar/andina/prospection/20261123",
     )
     sidecars.add_argument(
         "--clientes-crudos",

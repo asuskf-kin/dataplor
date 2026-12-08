@@ -10,7 +10,11 @@ import polars as pl
 from cleaning_agent.application.cleaning_catalog import CleaningModule
 from cleaning_agent.application.graph.nodes import Dependencies
 from cleaning_agent.domain.cleaning.lodging_filter import remove_lodging_rentals
-from cleaning_agent.domain.datamatch_steps import LODGING_FILE_SUFFIX
+from cleaning_agent.domain.datamatch_steps import (
+    LODGING_FILE_SUFFIX,
+    side_labels,
+    step_count,
+)
 from cleaning_agent.domain.lineage import ArtifactRef, StageRecord
 from cleaning_agent.domain.models import (
     CleaningMode,
@@ -253,6 +257,8 @@ class FakeExecutiveReport:
     # The real report also writes the channel CSV without franchises (silver)
     with_csv: bool = False
     calls: list[tuple[str, ...]] = field(default_factory=list)
+    # Formats asked in each call (plan choice, user 2026-12-03)
+    formats: list[tuple[str, ...]] = field(default_factory=list)
 
     def generate(
         self,
@@ -268,25 +274,26 @@ class FakeExecutiveReport:
         known_step: str | None = None,
         lodging_rentals: dict[str, str] | None = None,
         upstream: list[tuple[str, int]] | None = None,
+        formats: tuple[str, ...] = ("html", "xlsx", "pdf"),
         remove_franchises: bool = True,
     ) -> ExecutiveReportOutcome:
         self.upstream = upstream
+        self.formats.append(formats)
         self.remove_franchises = remove_franchises
         if self.error:
             raise self.error
         self.calls.append(
             (raw_csv, output_csv, country, bottler, premise, correlation_id)
         )
+        # Only the path: out_dir is under the REAL mirror (data/), and a file written
+        # here was uploaded to Azure silver by a real run (2026-12-03)
         csv = out_dir / f"dataplor_{country}_{bottler}_sin_franquicias.csv"
-        if self.with_csv:
-            csv.parent.mkdir(parents=True, exist_ok=True)
-            csv.write_text("id,name\n1,a\n", encoding="utf-8")
         return ExecutiveReportOutcome(
             files=([str(csv)] if self.with_csv else [])
             + [str(out_dir / f"reporte_{country}_{bottler}.html")]
             + (
                 [str(xlsx_dir / f"reporte_{country}_{bottler}.xlsx")]
-                if self.with_xlsx
+                if self.with_xlsx and "xlsx" in formats
                 else []
             ),
             summary={"final_rows": 2},
@@ -359,6 +366,19 @@ class FakeStaging:
         self.mirrored.append(str(target))
         return str(target)
 
+    # Bronze format choice: size of the mirrored parquet and the CSV copies written
+    size_bytes: int = 1_000_000
+    csv_written: list[str] = field(default_factory=list)
+
+    def write_csv(self, source: str, target: Path) -> str:
+        self.csv_written.append(str(target))
+        if source in self.written:
+            self.written[str(target)] = self.written[source]
+        return str(target)
+
+    def file_size(self, path: str) -> int:
+        return self.size_bytes
+
     def write_sidecars(
         self, metadata: dict[str, Any], json_path: Path, html_path: Path
     ) -> list[str]:
@@ -418,6 +438,7 @@ INTAKE = {
     "bottler": "Femsa",
     "channel": "tradicional",
     "premise": "on_premise",
+    "alcance": "coyoacan_nocturnos",
     "dataplor_raw": RAW,
 }
 CLEANING = {
@@ -580,6 +601,7 @@ class FakeGoldPackage:
 class FakeDatamatchSteps:
     error: Exception | None = None
     calls: list[tuple[str, str, float, int]] = field(default_factory=list)
+    inputs: list[DatamatchInputs] = field(default_factory=list)
     prospects: list[tuple[str, list[str], str]] = field(default_factory=list)
     known_in_file: int | None = None
     false_negatives: dict[str, str] = field(default_factory=dict)
@@ -639,20 +661,25 @@ class FakeDatamatchSteps:
         if self.error:
             raise self.error
         self.calls.append((str(out_dir), folder, threshold, len(history)))
+        self.inputs.append(inputs)
         clients = out_dir / f"clients_bottler_{inputs.client_name.lower()}_{folder}.csv"
-        start = int(history[-1]["clientes_restantes"]) if history else 100
+        start = step_count(history[-1], "restantes") if history else 100
         return DatamatchStepResult(
             files=[str(clients), str(report_dir / "qa_process_report.xlsx")],
-            clients_file=str(clients),
+            c_file=str(clients),
             summary={
                 "paso": folder,
-                "clientes_inicio": start,
-                "clientes_con_match": 10,
-                "clientes_restantes": start - 10,
+                "c_inicio": start,
+                "c_con_match": 10,
+                "c_restantes": start - 10,
                 "pct_encontrado": 10.0,
                 "umbral_limpieza": threshold,
                 "cuadra": True,
-                "nuevo_client_bottler": clients.name,
+                "modo": inputs.modo,
+                "lado_c": side_labels(inputs.modo)["c"],
+                # Entity resolution: distinct clients (.o) matched in the cycle
+                "clientes_con_match_acumulado": 10,
+                "nueva_base_c": clients.name,
                 "datamatch_file": inputs.datamatch_file,
                 "clients_file": inputs.clients_file,
             },

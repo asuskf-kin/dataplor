@@ -32,9 +32,10 @@ from cleaning_agent.application.graph.nodes import (
 from cleaning_agent.application.graph.state import CleaningState
 from cleaning_agent.application.graph.warehouse_nodes import (
     cleaned_dataplor,
+    local_mirror,
     loop_match_files,
 )
-from cleaning_agent.domain.front_datamatch import CLIENT_SECTION, PROSPECT_SECTION
+from cleaning_agent.domain.datamatch_steps import ITERATION, dataplor_in_c
 from cleaning_agent.domain.lineage import ArtifactRef, now_iso
 from cleaning_agent.domain.models import (
     FalseNegativesDecision,
@@ -69,6 +70,7 @@ def qa_base(deps: Dependencies, state: CleaningState) -> str:
         state.get("bottler", ""),
         str(state.get("qa_process_date", "")),
         deps.qa_process_template,
+        alcance=str(state.get("alcance") or ""),
     )
 
 
@@ -83,7 +85,13 @@ def _front_columns(deps: Dependencies, state: CleaningState) -> tuple[dict[str, 
     if not path.is_file():
         return client, dataplor
     params: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
-    for target, section in ((client, CLIENT_SECTION), (dataplor, PROSPECT_SECTION)):
+    # The JSON's "client" section is .c: Dataplor in entity resolution (2026-12-03)
+    dataplor_section, clients_section = (
+        ("client", "options")
+        if dataplor_in_c(str(history[0].get("modo") or ITERATION))
+        else ("options", "client")
+    )
+    for target, section in ((client, clients_section), (dataplor, dataplor_section)):
         columns = (params.get(section) or {}).get("columns") or {}
         target.update({k: str(v) for k, v in columns.items() if k in target and v})
     return client, dataplor
@@ -108,7 +116,7 @@ def make_prepare_prospection_qa(deps: Dependencies) -> NodeFn:
                 loop_match_files(deps, state),
                 [str(s) for s in state.get("excluded_states") or []],
                 # The full base: the one given to the first step, before any reduction
-                str(history[0]["clients_file"]),
+                local_mirror(deps, str(history[0]["clients_file"])),
                 client_cols,
                 dataplor_cols,
                 out_dir,

@@ -21,6 +21,7 @@ from pydantic import (
 
 from cleaning_agent.domain.sales_priority import INPUT_KEYS as SALES_PRIORITY_INPUTS
 from cleaning_agent.domain.sales_priority import spec_for
+from cleaning_agent.domain.warehouse import scope_folder
 
 MAX_PATH_LENGTH = 1024
 # Azure container rules: 3-63 chars, lowercase letters, digits and single hyphens
@@ -72,6 +73,9 @@ class IntakeAnswer(_Answer):
     bottler: str = Field(pattern=r"^[A-Za-z0-9 _-]{1,60}$", description="Embotellador")
     channel: Channel = Field(description="tradicional | moderno")
     premise: Premise = Field(description="off_premise | on_premise | ambos")
+    alcance: str = Field(
+        description="Zona y segmento de la corrida, p. ej. coyoacan_nocturnos: va en las rutas"
+    )
     dataplor_raw: str = Field(
         description="Dataplor raw: .parquet (or glob part-*.parquet) or .csv"
     )
@@ -80,6 +84,11 @@ class IntakeAnswer(_Answer):
     @classmethod
     def _lower(cls, value: str) -> str:
         return value.lower()
+
+    @field_validator("alcance")
+    @classmethod
+    def _scope(cls, value: str) -> str:
+        return scope_folder(value)
 
     @field_validator("dataplor_raw")
     @classmethod
@@ -226,12 +235,30 @@ INPUT_MODELS: dict[CleaningMode, type[OutputPaths]] = {
 }
 
 
+# Executive report formats (user, 2026-12-03). HTML always: it is the review page. The
+# Excel feeds the gold copy of the report and is regenerated with the Datamatch step; the
+# PDF only serves to send or print. "No report" is not offered: it loses the funnel.
+ReportFormats = Literal["html_excel", "html", "todos"]
+DEFAULT_REPORT_FORMATS: ReportFormats = "html_excel"
+REPORT_FORMAT_FILES: dict[str, tuple[str, ...]] = {
+    "html_excel": ("html", "xlsx"),
+    "html": ("html",),
+    "todos": ("html", "xlsx", "pdf"),
+}
+REPORT_FORMAT_LABELS: dict[str, str] = {
+    "html_excel": "HTML + Excel (recomendado)",
+    "html": "Solo HTML: sin Excel no hay copia del reporte en gold",
+    "todos": "HTML + Excel + PDF (para mandar o imprimir)",
+}
+
+
 class PlanDecision(_Answer):
     """Answer to the plan review: approve, and optionally change the module list."""
 
     approved: bool
     modules: list[int] | None = Field(None, max_length=10)
     note: str | None = Field(None, max_length=MAX_NOTE_LENGTH)
+    report_formats: ReportFormats = DEFAULT_REPORT_FORMATS
 
 
 class OutputDecision(_Answer):
@@ -330,18 +357,31 @@ class ClientValidationResult(BaseModel):
     summary: dict[str, Any] = Field(default_factory=dict)
 
 
+DatamatchMode = Literal["entity_resolution", "iteracion", "enriquecimiento"]
+
+
 class DatamatchInputs(_Answer):
     """Files coming back from the Front (Datamatch is run in the Kin web app)."""
 
+    # Who is in .c and who in .o (user, 2026-12-03): the Front does a weighted left
+    # join that keeps every .c row with its best .o. entity_resolution (default): Dataplor
+    # in .c, the bottler's clients in .o; a .c with no match is a new point of sale.
+    # iteracion: clients in .c, Dataplor in .o, the matched clients leave the base step
+    # after step and the Dataplor points nobody took are the prospect list. enriquecimiento: same
+    # sides as iteracion, but the deliverable is each client with its Dataplor match.
+    modo: DatamatchMode = "entity_resolution"
     datamatch_file: str = Field(description="Matcher output downloaded from the Front")
     clients_file: str = Field(description="Bottler POS client base")
+    # Dataplor in .c for this step (entity_resolution only); empty = the run's silver CSV
+    dataplor_file: str = Field("", description="Cleaned Dataplor in .c")
     client_name: str = Field(pattern=SAFE_NAME, description="Used in the QA file names")
     # JSON of the Front step (parameters of that Datamatch run); its file name names
     # the step folder in silver (paso1.json -> .../qa_process/<fecha>/paso1/)
     step_json: str = Field("", description="Front JSON of this Datamatch step")
-    # Cleanup threshold chosen on the step's threshold page; None = config default
+    # Threshold chosen on the step's threshold page. None = the Front's own threshold in
+    # entity_resolution (lax on purpose), the config default in the other modes
     umbral: float | None = Field(
-        None, gt=0, lt=1, description="total_score above which a client is found"
+        None, gt=0, lt=1, description="total_score above which a .c row has its match"
     )
     # Also a match: a client whose Dataplor candidate is this close, whatever its score
     distancia_match_m: float | None = Field(
@@ -352,6 +392,10 @@ class DatamatchInputs(_Answer):
     # The Front ran this step with an older base: drop result rows whose client is not
     # in clients_file (counted and flagged in the step QA) instead of failing the step
     filtrar_a_base: bool = False
+    # .c ids whose match the person reviewed and rejected (not the same place): they
+    # stay in the .c base. User, 2026-12-03, Coyoacán: "no son iguales, subimos los no
+    # match a 40". Ids only (Dataplor ids in entity resolution), never names
+    rechazar_matches: list[str] = Field(default_factory=list, max_length=10_000)
     # Free note for the cycle log ("enfoque en nombres"); empty = taken from the JSON
     enfoque: str = Field("", max_length=200)
     # Filled from the run context, not asked again
@@ -378,6 +422,11 @@ class DatamatchInputs(_Answer):
     def _clients(cls, value: str) -> str:
         return _check_path(value, (".csv", ".xlsx"))
 
+    @field_validator("dataplor_file")
+    @classmethod
+    def _dataplor_file(cls, value: str) -> str:
+        return _check_path(value, (".csv",)) if value else value
+
 
 class ThresholdDecision(_Answer):
     """Thresholds chosen after reading the QA explore report."""
@@ -401,6 +450,9 @@ class UploadDecision(_Answer):
     # Guideline: existing blobs are never replaced unless the person says so explicitly
     replace: bool = False
     note: str | None = Field(None, max_length=MAX_NOTE_LENGTH)
+    # Bronze only (user, 2026-12-03): the format uploaded for the Front; None = the
+    # recommended one. Other layers ignore it.
+    format: Literal["csv", "parquet"] | None = None
 
     @model_validator(mode="after")
     def _target(self) -> Self:
@@ -427,10 +479,10 @@ class QARunResult(BaseModel):
 
 
 class DatamatchStepResult(BaseModel):
-    """One Datamatch step: the reduced client base, the matches and the Excel report."""
+    """One Datamatch step: the .c base left, the matches and the Excel report."""
 
     files: list[str]
-    clients_file: str
+    c_file: str
     summary: dict[str, Any]
 
 
@@ -598,10 +650,25 @@ class ClientColumns(BaseModel):
     latitude: str = "pos_latitude"
     longitude: str = "pos_longitude"
     city: str = "pos_city"
-    # Nearest-client columns of the BOTTLER version (ref_<column>_cercano)
+    # Nearest-client columns of the BOTTLER version (ref_<label>_cercano)
     reference: list[str] = Field(
         default_factory=lambda: ["pos_id", "pos_gerencia", "pos_name", "pos_jefatura"]
     )
+    # Header label of each reference column, in the same order: the standardized
+    # BOTTLER file says ref_ID_cercano, ref_Descripción Estado_cercano, … (user,
+    # 2026-12-03: "pon los entregables en ese formato/nombre/esquema"). Empty = the
+    # column name itself
+    reference_labels: list[str] = Field(
+        default_factory=lambda: ["ID", "Descripción Estado", "NombreCliente", "Jefatura"]
+    )
+
+    def reference_headers(self) -> list[str]:
+        """ref_<label>_cercano for each reference column."""
+        labels = self.reference_labels
+        return [
+            f"ref_{labels[i] if i < len(labels) and labels[i] else column}_cercano"
+            for i, column in enumerate(self.reference)
+        ]
 
 
 class GoldPackageRequest(BaseModel):
@@ -626,6 +693,10 @@ class GoldPackageRequest(BaseModel):
     run_name: str
     contacts: list[str] = Field(default_factory=list)
     client_columns: ClientColumns = Field(default_factory=ClientColumns)
+    # Local copy of the KO / BOTTLER CSVs and maps with the standardized delivery names
+    # (Dataplor_on_premise_priority_Femsa_mx_202612_KO.csv…). Never uploaded: the blob
+    # keeps the lowercase names (user, 2026-12-03). None = no copy
+    local_copy_dir: Path | None = None
 
     def names(self) -> dict[str, str]:
         base = f"{self.bottler}_{self.country}_{self.period}"
@@ -637,6 +708,17 @@ class GoldPackageRequest(BaseModel):
             "full_csv": f"dataplor_on_premise_priority_{base}_completa.csv",
             "ko_map": f"prospection_map_{self.bottler}_ko.html",
             "bottler_map": f"prospection_map_{self.bottler}_bottler.html",
+        }
+
+    def delivery_names(self) -> dict[str, str]:
+        """Standardized delivery names, for the local copy only (mixed case, as delivered)."""
+        label = self.bottler_label
+        base = f"Dataplor_on_premise_priority_{label}_{self.country}_{self.period}"
+        return {
+            "ko_csv": f"{base}_KO.csv",
+            "bottler_csv": f"{base}_BOTTLER.csv",
+            "ko_map": f"prospection_map_{label}_KO.html",
+            "bottler_map": f"prospection_map_{label}_BOTTLER.html",
         }
 
 

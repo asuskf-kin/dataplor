@@ -3,7 +3,6 @@
 import csv
 import io
 import json
-import re
 from pathlib import Path
 
 import polars as pl
@@ -15,6 +14,7 @@ from cleaning_agent.adapters.brand import BUNDLED_ASSETS_DIR, KinBrand
 from cleaning_agent.adapters.excel_csv import flat_text
 from cleaning_agent.adapters.gold_package import FileGoldPackage, GoldPackageError
 from cleaning_agent.adapters.prospection_map import map_prospects
+from cleaning_agent.adapters.standard_map import render_standard_map
 from cleaning_agent.domain.gold_package import (
     KO_COLUMNS,
     canonical_names,
@@ -24,7 +24,7 @@ from cleaning_agent.domain.gold_package import (
     period_label,
     priority_label,
 )
-from cleaning_agent.domain.models import GoldPackageRequest
+from cleaning_agent.domain.models import ClientColumns, GoldPackageRequest
 
 BRAND = KinBrand(BUNDLED_ASSETS_DIR)
 TEMPLATE = (
@@ -173,16 +173,17 @@ def test_package_has_ko_bottler_excel_maps_and_deck(
     bottler = pl.read_csv(
         out / "results_bottler" / request_.names()["bottler_csv"], infer_schema=False, separator=","
     )
-    assert bottler.columns[:4] == [
-        "poi_ref",
-        "dataplor_id",
-        "prioridad",
-        "prioridad_orden",
+    # Same key and order as the standardized format (user, 2026-12-03)
+    assert bottler.columns[:3] == ["dataplor_id", "prioridad", "prioridad_orden"]
+    assert ko.columns[0] == "dataplor_id" and "poi_ref" not in bottler.columns
+    assert "region" not in bottler.columns
+    assert [c for c in bottler.columns if c.startswith("ref_")] == [
+        "ref_ID_cercano",
+        "ref_Descripción Estado_cercano",
+        "ref_NombreCliente_cercano",
+        "ref_Jefatura_cercano",
     ]
-    assert "dataplor_id" not in ko.columns and "region" not in bottler.columns
     assert {
-        "ref_pos_name_cercano",
-        "ref_pos_jefatura_cercano",
         "dist_ref_m",
         "area",
         "hex_7",
@@ -190,7 +191,7 @@ def test_package_has_ko_bottler_excel_maps_and_deck(
     } <= set(bottler.columns)
     # The prospect on top of client c1 is inside the routes; the invalid client is ignored
     first = bottler.filter(pl.col("dataplor_id") == "dp0").row(0, named=True)
-    assert first["area"] == "dentro" and first["ref_pos_id_cercano"] == "c1"
+    assert first["area"] == "dentro" and first["ref_ID_cercano"] == "c1"
     assert first["prioridad"] == "1. Dentro · High"
 
     wb = load_workbook(out / request_.names()["xlsx"])
@@ -204,27 +205,25 @@ def test_package_has_ko_bottler_excel_maps_and_deck(
     )
     payloads = {}
     for name, page in (("ko", ko_map), ("bottler", bottler_map)):
-        # The Esri basemap tiles are the only network use: no CDN, no other API
-        tile_host = "https://server.arcgisonline.com/ArcGIS/rest/services/"
-        urls = re.findall(r"https?://", page)
-        assert urls and page.count(tile_host) == len(urls), "only the basemap tiles"
-        assert "OpenStreetMap" in page and "Esri" in page  # attribution required
-        assert "<canvas" in page and "--ka-color-yellow" in page
-        # One H3 grid per zoom band: region, city, neighbourhood
+        # The standard map page: Leaflet + Esri Dark Gray, data block filled in
+        assert "leaflet@1.9.4" in page and "World_Dark_Gray_Base" in page
+        assert "Esri" in page and "OpenStreetMap" in page  # attribution required
+        assert "__" + "DATA__" not in page and "Golfo" not in page
         data = json.loads(
-            page.split("<script>const D=", 1)[1]
-            .split(";const P=", 1)[0]
-            .replace(r"<\/", "</")
+            page.split("const D=", 1)[1].split(";const F=", 1)[0].replace(r"<\/", "</")
         )
-        assert [g["r"] for g in data["res"]] == [7, 8, 9]
-        assert all(len(g["hex"]) == 40 for g in data["res"])
-        payloads[name] = data
-    # KO is hexagons only: no coordinate of a prospect or a client, no client count
-    ko, bottler = payloads["ko"], payloads["bottler"]
-    assert ko["ko"] and not (ko["lat"] or ko["lon"] or ko["cLat"] or ko["cLon"])
-    assert all(g["clients"] == [] for g in ko["res"])
-    assert len(bottler["lat"]) == 40 and len(bottler["cLat"]) == 2
-    assert all(len(g["clients"]) == 2 for g in bottler["res"])
+        flags = json.loads(
+            page.split(";const F=", 1)[1].split(";const DEFAULT_BREAKS=", 1)[0]
+        )
+        assert len(data["h3"]) == 40 and data["cells"]
+        assert data["xcat"][0]["key"] == "prioridad"
+        payloads[name] = (data, flags)
+    # KO is hexagons only: no coordinate of a prospect or a client
+    (ko, ko_flags), (bottler, bottler_flags) = payloads["ko"], payloads["bottler"]
+    assert ko_flags["ko"] and not ko_flags["points"] and not ko_flags["clients"]
+    assert not (ko["lats"] or ko["lngs"] or ko["cLats"] or ko["cLngs"])
+    assert len(bottler["lats"]) == 40 and len(bottler["cLats"]) == 2
+    assert bottler_flags["points"] and bottler_flags["clients"]
     assert "Negocio Ficticio" not in ko_map and "Cliente Ficticio" not in ko_map
     assert "Negocio Ficticio" in bottler_map and "Cliente Ficticio 1" in bottler_map
 
@@ -258,7 +257,7 @@ def test_swapped_client_coordinates_are_detected_and_fixed(
         separator=",",
     )
     first = bottler.filter(pl.col("dataplor_id") == "dp0").row(0, named=True)
-    assert first["area"] == "dentro" and first["ref_pos_id_cercano"] == "c1"
+    assert first["area"] == "dentro" and first["ref_ID_cercano"] == "c1"
 
 
 def test_province_spellings_are_grouped_for_the_map_selectors():
@@ -346,7 +345,7 @@ def test_build_maps_rewrites_only_the_maps(
     maps = package.build_maps(request_)
 
     assert maps == [str(ko_map), str(out / "results_bottler" / names["bottler_map"])]
-    assert "<canvas" in ko_map.read_text(encoding="utf-8")
+    assert "World_Dark_Gray_Base" in ko_map.read_text(encoding="utf-8")
     # Files already uploaded keep their bytes (size + MD5)
     assert all(p.read_bytes() == before[p] for p in untouched)
 
@@ -356,7 +355,7 @@ def _csv_rows(path: Path) -> tuple[bytes, list[list[str]]]:
     return raw, list(csv.reader(io.StringIO(raw.decode("utf-8-sig"), newline=""), delimiter=","))
 
 
-def test_csvs_keep_the_golfo_format_and_poi_ref(
+def test_csvs_keep_the_standard_format_and_key(
     tmp_path: Path, request_: GoldPackageRequest
 ):
     FileGoldPackage(tmp_path, BRAND, TEMPLATE).build(request_)
@@ -373,24 +372,75 @@ def test_csvs_keep_the_golfo_format_and_poi_ref(
         assert b'"' not in raw and all("," not in f for r in rows for f in r)
     _, bottler = _csv_rows(bottler_path)
     head = bottler[0]
-    by_ref = {r[head.index("poi_ref")]: r for r in bottler[1:]}
+    by_id = {r[head.index("dataplor_id")]: r for r in bottler[1:]}
     # The awkward name survives quoted, its line break turned into a space
     assert "Negocio Ficticio 1 - 'El Norte' Sucursal" in {
         r[head.index("name")] for r in bottler[1:]
     }
-    # poi_ref is 1..N in priority order and crosses KO and BOTTLER
-    refs = [int(r[0]) for r in bottler[1:]]
-    assert refs == list(range(1, 41))
+    # Rows in priority order; dataplor_id crosses KO and BOTTLER (standard)
     orders = [int(r[head.index("prioridad_orden")]) for r in bottler[1:]]
     assert orders == sorted(orders)
     _, ko = _csv_rows(ko_path)
+    assert [r[0] for r in ko[1:]] == [r[0] for r in bottler[1:]]
     for row in ko[1:]:
-        assert row[ko[0].index("prioridad")] == by_ref[row[0]][head.index("prioridad")]
+        assert row[ko[0].index("prioridad")] == by_id[row[0]][head.index("prioridad")]
 
 
-def test_package_qa_stops_a_ko_file_with_the_dataplor_id():
-    broken = package_qa(10, 10, 10, ["poi_ref", "dataplor_id"], 10)
+def test_map_hides_filters_with_a_single_value():
+    rows = 6
+    frame = pl.DataFrame(
+        {
+            "dataplor_id": [f"dp{i}" for i in range(rows)],
+            "name": [f"Lugar {i}" for i in range(rows)],
+            "latitude": [19.33 + i * 0.001 for i in range(rows)],
+            "longitude": [-99.16 - i * 0.001 for i in range(rows)],
+            "city": ["Ciudad de México"] * rows,
+            "state": ["Ciudad de México"] * rows,
+            "channel_cat": ["On Premise"] * rows,
+            "business_category": ["bar", "restaurant"] * 3,
+            "probability_existence_cat": ["high", "moderate", "low"] * 2,
+            "area": ["dentro"] * rows,
+            "prioridad": ["1. Dentro · High", "2. Dentro · Moderate", "3. Dentro · Low"] * 2,
+            "pop_density": ["high", "low"] * 3,
+            "weighted_combined_score": [0.9, 0.8, 0.7, 0.6, 0.5, 0.4],
+        }
+    )
+
+    page = render_standard_map(frame, pl.DataFrame(), "Mapa", "bottler", ClientColumns())
+
+    flags = json.loads(page.split(";const F=", 1)[1].split(";const DEFAULT_BREAKS=", 1)[0])
+    data = json.loads(page.split("const D=", 1)[1].split(";const F=", 1)[0])
+    assert not (flags["city"] or flags["state"] or flags["channel"])
+    assert flags["cat"] and flags["exist"]
+    assert [x["key"] for x in data["xcat"]] == ["prioridad", "pop_density"]
+
+
+def test_package_qa_stops_a_ko_file_with_coordinates():
+    broken = package_qa(10, 10, 10, ["dataplor_id", "latitude"], 10)
     assert not broken["qa_ok"]
+
+
+def test_local_copy_keeps_the_standardized_names(
+    tmp_path: Path, request_: GoldPackageRequest
+):
+    copy_dir = tmp_path / "runs/r1/entrega"
+    request = request_.model_copy(update={"local_copy_dir": copy_dir})
+
+    FileGoldPackage(tmp_path, BRAND, TEMPLATE).build(request)
+
+    label = request.bottler_label
+    base = f"Dataplor_on_premise_priority_{label}_{request.country}_{request.period}"
+    assert sorted(p.name for p in copy_dir.iterdir()) == sorted(
+        [
+            f"{base}_BOTTLER.csv",
+            f"{base}_KO.csv",
+            f"prospection_map_{label}_BOTTLER.html",
+            f"prospection_map_{label}_KO.html",
+        ]
+    )
+    # Same bytes as the lowercase files that go to the blob
+    ko = request.out_dir / "results_ko" / request.names()["ko_csv"]
+    assert (copy_dir / f"{base}_KO.csv").read_bytes() == ko.read_bytes()
 
 
 def test_region_only_when_the_territory_names_its_regions(
@@ -464,4 +514,4 @@ def test_client_columns_match_in_any_case(tmp_path: Path, request_: GoldPackageR
         infer_schema=False,
     )
     first = bottler.filter(pl.col("dataplor_id") == "dp0").row(0, named=True)
-    assert first["ref_pos_id_cercano"] == "c1"
+    assert first["ref_ID_cercano"] == "c1"

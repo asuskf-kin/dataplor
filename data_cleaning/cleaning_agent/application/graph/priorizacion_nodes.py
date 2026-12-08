@@ -29,6 +29,11 @@ from cleaning_agent.application.graph.nodes import (
 )
 from cleaning_agent.application.graph.state import CleaningState
 from cleaning_agent.application.graph.warehouse_nodes import cleaned_dataplor
+from cleaning_agent.domain.datamatch_policy import (
+    NO_DATAMATCH_ALERT,
+    developer_alerts,
+    without_datamatch,
+)
 from cleaning_agent.domain.datamatch_steps import LODGING_FILE_SUFFIX
 from cleaning_agent.domain.lineage import ArtifactRef, now_iso
 from cleaning_agent.domain.models import (
@@ -96,7 +101,7 @@ def _default_input(deps: Dependencies, state: CleaningState) -> str | None:
 
 
 def without_prospects(state: CleaningState) -> bool:
-    return bool(state.get("datamatch_skipped")) and not state.get("datamatch_history")
+    return without_datamatch(state)
 
 
 def _cleaned_blob(deps: Dependencies, state: CleaningState) -> str | None:
@@ -120,10 +125,11 @@ def _notes(state: CleaningState) -> list[str]:
             else "sin base de clientes no se arma el paquete gold"
         )
         return [
+            NO_DATAMATCH_ALERT,
             (
-                "Sin Datamatch: la entrada es el CSV limpio, que todavía incluye los "
+                "La entrada de la priorización es el CSV limpio de silver, con los "
                 f"clientes que el bottler ya tiene; {package}."
-            )
+            ),
         ]
     return []
 
@@ -277,8 +283,13 @@ def make_stage_priorizacion(deps: Dependencies) -> NodeFn:
                 "#": {"total": qa["filas_leidas"], "utiles": qa["filas_conservadas"]},
                 "% datos utiles": round(100 - qa["pct_eliminado"], 2),
                 "por que se limpiaron": {},
-                "alertas": [c for c in qa["checks"] if not c["ok"]],
-                "POR VERIFICAR": [],
+                # Internal provider output (bronze), not a client file: the team must
+                # see that its input still holds the bottler's clients
+                "alertas": [
+                    *(c for c in qa["checks"] if not c["ok"]),
+                    *developer_alerts(state),
+                ],
+                "POR VERIFICAR": developer_alerts(state),
                 "insumos": [
                     str(decision.input_blob),
                     geodata_prefix(state.get("country", "")),

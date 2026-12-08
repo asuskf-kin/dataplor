@@ -10,15 +10,17 @@ start -> intake* (país ISO 2, bottler, tradicional|moderno, off|on premise|ambo
           -> check_patterns -> [update_patterns* if missing or > 6 months] -> load_input
       -> run_module (x N) -> finalize -> approve_output* --reject--> END
       -> publish -> executive_report -> silver/gold
-      -> ask_validate_clients* [sí: validate_clients -> confirm_clients* -> upload_clients]
+      -> ask_validate_clients* [sí: validate_clients -> confirm_clients* -> upload_clients (silver)]
            sí: front_datamatch* -> qa_explore -> choose_thresholds* -> qa_run --+
            no: ------------------------------------------------------------------+
       -> confirm_upload* -> [upload] -> build_lineage -> END
 
-Datamatch is optional: answering {"skip": true} at front_datamatch goes straight to
-ask_priorizacion (input = the silver cleaned CSV) and, after priorización, to
-build_lineage (no gold package without the client base). With steps already done,
-skip behaves like "done" and goes to stage_prospects.
+Datamatch is mandatory (prospección = Dataplor minus the bottler's clients; user,
+2026-12-02). The old exception stays: {"skip": true, "confirm_no_prospection": true} at
+front_datamatch goes straight to ask_priorizacion (input = the silver cleaned CSV, which
+still holds known clients) and, after priorización, to build_lineage (no gold package
+without the client base), with a developer alert (domain/datamatch_policy.py). With steps
+already done, {"skip": true} behaves like "done" and goes to stage_prospects.
 
 * = human-in-the-loop interrupt. An invalid answer loops back to the same
 question up to ``max_attempts`` times, then the run is cancelled.
@@ -191,8 +193,8 @@ def _after_front_datamatch(max_attempts: int) -> Callable[[CleaningState], str]:
             return _retry_or_give_up(state, max_attempts)
         if not state.get("datamatch_skipped"):
             return "fetch_datamatch"
-        # Steps already done still give prospects; with none, priorización reads the
-        # cleaned CSV directly (user, 2026-11-11)
+        # Steps already done still give prospects; with none (confirmed exception, not
+        # prospección), priorización reads the cleaned CSV directly (user, 2026-11-11)
         return (
             "stage_prospects" if state.get("datamatch_history") else "ask_priorizacion"
         )
@@ -297,8 +299,8 @@ def build_graph(deps: Dependencies) -> CleaningGraph:
     _add(g, "executive_report", delivery.make_executive_report(deps))
     _add(g, "ask_validate_clients", clients.make_ask_validate_clients(deps))
     _add(g, "validate_clients", clients.make_validate_clients(deps))
-    _add(g, "confirm_clients", warehouse.make_confirm_layer(deps, Layer.BRONZE))
-    _add(g, "upload_clients", warehouse.make_upload_layer(deps, Layer.BRONZE))
+    _add(g, "confirm_clients", warehouse.make_confirm_layer(deps, Layer.SILVER))
+    _add(g, "upload_clients", warehouse.make_upload_layer(deps, Layer.SILVER))
     _add(g, "front_datamatch", delivery.make_front_datamatch(deps))
     _add(g, "fetch_datamatch", warehouse.make_fetch_datamatch(deps))
     _add(g, "stage_datamatch_step", warehouse.make_stage_datamatch_step(deps))
@@ -674,7 +676,7 @@ def build_graph(deps: Dependencies) -> CleaningGraph:
             "failed": END,
         },
     )
-    # Gold delivery package (user, 2026-11-11): modelled on the approved Golfo package
+    # Gold delivery package (user, 2026-11-11): standardized format (approved delivery package)
     g.add_conditional_edges(
         "stage_gold_package",
         _after_step,

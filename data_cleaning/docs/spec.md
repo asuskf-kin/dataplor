@@ -74,6 +74,11 @@ close they are to current routes — and deliver it to the warehouse and to the 
   KEEP (categories in the bronze file, count, `Included`) beside DISCARD (non-beverage categories removed,
   count, `Excluded`), plus a sheet "Canal moderno". Category names and counts only; it is the starting point
   of the Front's custom business category file (guide, "BCAT Tagging").
+- Bronze format (2026-12-03): one format is uploaded, the one the person picks at `confirm_bronze`
+  (`format`: `csv` | `parquet`). CSV (UTF-8 without BOM, comma) is recommended because the Front's Dataplor
+  step failed on a bronze parquet; parquet is recommended when the estimated CSV (~5 × the parquet) is above
+  `dataplor_raw.bronze_parquet_above_csv_mb` (1024). The CSV is written only if chosen (same rows checked) and
+  `front_dataplor` hands over the uploaded file (`bronze_format`).
 
 ### 4.2 Cleaning (modules 1–7) and franchises
 | # | Module | Removes |
@@ -88,7 +93,9 @@ close they are to current routes — and deliver it to the warehouse and to the 
 - Patterns older than 6 months (or missing) are recreated by Claude Code; the person approves the diff.
 - Franchise review: Claude marks remaining franchises (OXXO, Costco, best-known brands of the country);
   the person decides whether to remove them.
-- Silver QA: input = Σ removed per module + franchises + kept; the parquet has the kept rows.
+- Silver QA: input = Σ removed per module + franchises + kept; the silver CSV has the kept rows.
+- Silver ships one CSV, UTF-8 without BOM (2026-12-03): the Front's Datamatch reads silver and does not accept
+  parquet. The ready-to-use client base (step 1 bottler) also ends in silver: everything that writes gold reads silver only.
 
 ### 4.3 Datamatch loop
 - Before step 1, the flow validates the client base — mandatory since 2026-11-23, with the bottler's
@@ -138,11 +145,21 @@ close they are to current routes — and deliver it to the warehouse and to the 
   step fails. With `filtrar_a_base: true` (answer field, or `redo --after fetch_datamatch --datamatch
   '{"filtrar_a_base": true}'`) the result rows whose client is not in `clients_file` are dropped before
   matching; the count is kept as `clientes_fuera_de_base` and shown as an alert on the step QA page.
-- Optional: `{"skip": true}` at `front_datamatch` skips Datamatch. With no step done, the flow goes
-  straight to priorización on the silver cleaned CSV (it still holds the bottler's known clients); no
-  gold prospects. The gold package is built only in 'client bottler' mode, with the pre-filter's client
-  base for the nearest client (matched = 0, alert in its metadata); in the other modes the run ends with
-  the lineage. After one or more steps, skip works like "done".
+- **Datamatch is mandatory.** Prospección delivers the points the bottler does not serve yet: the
+  Dataplor census minus its client master (only the no-match rows are prospects). A run without
+  Datamatch is not prospección.
+- Exception, kept so existing flows do not break (Bolivia/Embol, 2026-11-11): before any step,
+  `{"skip": true, "confirm_no_prospection": true}` at `front_datamatch` goes straight to priorización
+  on the silver cleaned CSV (it still holds the bottler's known clients); no gold prospects. A bare
+  `{"skip": true}` only returns the warning and asks again (not counted as a failed attempt). The gold
+  package is built only in 'client bottler' mode, with the pre-filter's client base for the nearest
+  client (matched = 0); in the other modes the run ends with the lineage. After one or more steps,
+  `{"skip": true}` just means "done" (no confirmation, no alert).
+- Developer alert of that exception (`domain/datamatch_policy.py::NO_DATAMATCH_ALERT`): in the
+  `front_datamatch` question, the log, `status` (`alertas_desarrollador`), the top of `PROGRESS.md`, every
+  later upload question, the priorización sidecars (`alertas`, `POR VERIFICAR`) and the run lineage.
+  **Never** in a client deliverable: the gold package files and their sidecars (incl. `vtm`) carry no
+  such alert.
 - Client columns of the gold package are matched case-insensitively (Embol `POS_ID` = `pos_id`).
 
 ### 4.3b Prospection QA (after the last Datamatch step)
@@ -174,7 +191,13 @@ User, 2026-11-23 ("agrega este qa después de pasar los pasos"), adapted from th
 - The QA never blocks the prospects: an error is a warning and the flow goes on to `stage_prospects`.
 
 ### 4.4 Gold prospects
-- Prospects = cleaned Dataplor without franchises − every `id.o` matched in any step − provinces out of
+- Datamatch mode (asked in `front_datamatch`, 2026-12-03): `entity_resolution` (default; Dataplor in `.c`, clients
+  in `.o`, the Front's threshold), `iteracion` (clients in `.c`, Dataplor in `.o`, `total_score > 0.5`, the client
+  base shrinks step by step) or `enriquecimiento` (same sides as `iteracion`; deliverable = clients with their
+  match; pending until someone needs it, the agent stops). Every matches file carries `dataplor_id`, the
+  Dataplor id of the match.
+- Prospects = cleaned Dataplor without franchises − every `dataplor_id` matched in any step (`id.o` in older
+  files) − provinces out of
   territory (if any) − rented flats − the prospection-QA false negatives the person chose to remove.
 - Rented flats (extra step after the Datamatch, `LODGING_RENTAL_REGEX` in `domain/datamatch_steps.py`):
   name matches, case-insensitive,
@@ -189,6 +212,9 @@ User, 2026-11-23 ("agrega este qa después de pasar los pasos"), adapted from th
   parses `historical_popularity_scores` in JSON or flattened form (`pipeline/csv_text.py` in its repo).
 - QA: input = known clients + out of territory + rented flats + prospects; every matched id is present in
   the cleaned file; ≥ 1 prospect.
+- Executive report formats (2026-12-03), chosen in the plan for the whole run (`report_formats`): `html_excel`
+  (default), `html` or `todos` (+ PDF). HTML is always written; the Excel feeds the gold copy of the report
+  (without it `stage_gold` is skipped). There is no "no report" option: it would lose the funnel.
 - The executive report is regenerated next to the prospects (gold) with a closing funnel step
   `10 · Ya son clientes del bottler (Datamatch)`: each matched Dataplor point counted once, with the first
   step that found it, then `11 · Alojamiento tipo Airbnb (red de seguridad tras el Datamatch)` (card, funnel row, Excel
@@ -267,32 +293,39 @@ User, 2026-11-23 ("agrega este qa después de pasar los pasos"), adapted from th
 - Deliverable: `sales_priority_<bottler>_<pais>_<fecha>.csv` (priority columns + `predicted_grade`,
   `grade_confidence_pct`, `predicted_monthly_physical_case`, agent CSV rules) + the model reports
   (`validation_report.png`, `feature_importance.png`, `01_grade_histogram.png`, `model_summary.txt`) in
-  `gold/ko/<pais>/<bottler>/prospecting-data/<fecha>/sales_priority/`. The intermediate files (they carry the
+  `gold/ko/<pais>/<bottler>/prospection/<fecha>/sales_priority/`. The intermediate files (they carry the
   clients' sales) stay in the run folder and are never uploaded.
 - QA: rows > 0 and ≤ priority rows; `dataplor_id` + the 3 prediction columns present; one row per
   `dataplor_id`; at least one prediction (share without prediction goes to `POR VERIFICAR`); grades only
   Iron/Bronze/Silver/Gold; no client column (`pos_id`, sales).
 
-### 4.6 Gold delivery package (modelled on the approved Golfo package)
+### 4.6 Gold delivery package (standardized format)
 - **Nearest client** (haversine BallTree) for every prospect → `ref_<column>_cercano`, `dist_ref_m`.
 - **Area**: `dentro` when `dist_ref_m ≤ 300`, else `fuera`.
 - **Priority**: 1 Dentro·High, 2 Dentro·Moderate, 3 Dentro·Low, 4 Fuera·High, 5 Fuera·Moderate, 6 Fuera·Low.
 - **Hexagons**: `hex_7`, `hex_8`, `hex_9` (H3).
-- **poi_ref**: rows sorted by `prioridad_orden`, then score (desc), then `dataplor_id`, and numbered 1..N. It is
-  the shared key of the KO and BOTTLER files (as in the approved Golfo package).
+- **Order and key**: rows sorted by `prioridad_orden`, then score (desc), then `dataplor_id`; `dataplor_id` is
+  the shared key of the KO and BOTTLER files, as in the standardized format (user, 2026-12-03; `poi_ref` of
+  2026-11-17 is gone).
 - **region**: the bottler's sub-territory, only when the territory GeoJSON features carry a region name
   (`region`, `Region`, `REGION`, `region_name`, `nombre_region`); otherwise the column is not written (Andina AR:
   one unnamed polygon, no `region`).
-- **KO CSV** (19 columns, +`region` when known; anonymous): `poi_ref, prioridad, prioridad_orden, area, [region],
+- **KO CSV** (19 columns, +`region` when known; standard header): `dataplor_id, prioridad, prioridad_orden, area, [region],
   probability_existence_cat, business_category, channel_cat, city, state, country, pop_density, car_mobility,
   walk_mobility, dist_to_main_road, dist_to_bus_stop, weighted_combined_score, hex_7, hex_8, hex_9`. Never
-  `dataplor_id` (it leads back to the place), name, address, coordinates or client columns.
+  name, address, coordinates or client columns.
 - **Full priorización CSV** (package root, `..._completa.csv`): every priorización column, 40k rows with
   names and coordinates; never in `results_ko`.
 - **Cycle Excel closing row**: when the prospects are built, the Datamatch cycle Excel gets an "airbnb" row
   (rented flats removed from the prospects; "Quedan" = prospects) and goes back to its silver folder.
-- **BOTTLER CSV** (Golfo order): `poi_ref, dataplor_id, prioridad, prioridad_orden`, every priorización column,
-  `ref_<client column>_cercano…, dist_ref_m, area, [region], hex_7, hex_8, hex_9`.
+- **BOTTLER CSV** (standard header): `dataplor_id, prioridad, prioridad_orden`, every priorización column,
+  `ref_ID_cercano, ref_Descripción Estado_cercano, ref_NombreCliente_cercano, ref_Jefatura_cercano, dist_ref_m,
+  area, [region], hex_7, hex_8, hex_9` (labels from `gold_package.client_columns.reference_labels`, one per
+  `reference` column: pos_id, pos_gerencia, pos_name, pos_jefatura).
+- **Names**: blob in lowercase (`dataplor_on_premise_priority_<bottler>_<pais>_<AAAAMM>_ko.csv`,
+  `prospection_map_<bottler>_ko.html`); local copy with the standardized names
+  (`Dataplor_on_premise_priority_<Bottler>_<pais>_<AAAAMM>_KO.csv`, `prospection_map_<Bottler>_KO.html`, same for
+  BOTTLER) in `data/runs/<thread>/entrega/`, never uploaded.
 - **CSV format** (both): UTF-8 with BOM, comma, decimal point (values as received), CRLF, and **no field
   ever needs quotes** (`excel_csv.write_csv`). Same for the Datamatch match CSVs, the Front client bases and
   the prospects. User 2026-11-23: the `;` + decimal comma version opened in one column in Google Sheets and
@@ -305,16 +338,17 @@ User, 2026-11-23 ("agrega este qa después de pasar los pasos"), adapted from th
   (the hours landed under other headers); now even a naive comma split gives the same width on every line.
 - **Opportunity Excel**: Resumen_Ejecutivo (universe = prospects + current clients), Por_Ciudad,
   Por_Provincia.
-- **Maps** (KO and BOTTLER): one HTML; canvas + Web Mercator over Esri World Light Gray tiles (the only
-  network use; data works offline); density dots at country zoom, H3 hexagons closer in at resolution 7
-  (region), 8 (city) or 9 (neighbourhood) by zoom, or a fixed 7/8/9 chosen in the sidebar; the KO map carries
-  hexagons only (no prospect or client coordinates, no client counts), the BOTTLER map adds points and clients; hexagons coloured
-  by average priorización score (default) or by number of prospects, points by existence or score, quintile
-  ranges in a floating legend; per-hexagon tooltip from the Dataplor columns; prospects without city,
-  province or a priorización score (0 is drawn) are left out of the map only (CSVs keep them); `maps` CLI rebuilds only the maps
-  of a finished run (`GoldPackagePort.build_maps`), never the uploaded CSV/Excel/deck;
-  kin-hexmap palette (`MAP_PALETTE`: quintiles navy → teal → yellow → orange → red) in the canvas, Kin brand in the sidebar; points when zoomed or when the selection is small; province/city selectors (spellings
-  grouped) fly to the selection; framing ignores the 2% outliers; KO shows no name of any point or client.
+- **Maps** (KO and BOTTLER): the standardized map page (`adapters/assets/prospection_map_estandar.html`, user
+  2026-12-03: "colores, estilo, vaya todo déjalo igual"): Leaflet 1.9.4 from unpkg, Esri World Dark Gray base +
+  reference tiles, Kin dark sidebar (Capas, Filtros, Hexágonos — breaks, Leyenda). `adapters/standard_map.py` fills
+  only the data block with the standard schema: H3 res 8 hexagons, yellow with opacity by number of POIs (default
+  breaks = the approved map's 10/20/22/30/40 of 67 as shares of the run's maximum), points coloured by existence, extra
+  filters prioridad, área, densidad, movilidad and distances (a filter with a single value, such as one city,
+  one state, one channel or every point "dentro", is not shown; 2026-12-04), view centred on the points' mean at the zoom that
+  shows every hexagon. KO: hexagons only (no prospect or client coordinates; names "POI n"); BOTTLER: points with
+  names and the bottler's clients, drawn when zoomed in. A prospect without coordinates is left out of the map
+  only; one without city takes its nearest neighbour's. `maps` CLI rebuilds only the maps of a finished run
+  (`GoldPackagePort.build_maps`), never the uploaded CSV/Excel/deck.
 - **Deck** (.pptx): `cleaning_agent/adapters/assets/prospecting_deck_template.pptx` filled by shape id.
 - **Client coordinates swapped** (latitude in the longitude column): detected against the prospects'
   extent, fixed for distances, flagged in every file's metadata (`alertas`, `POR VERIFICAR`).

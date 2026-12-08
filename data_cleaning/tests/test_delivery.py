@@ -1,6 +1,7 @@
 """Delivery: report -> Front Datamatch loop -> gold prospects -> priorización (fakes)."""
 
 import dataclasses
+import json
 from pathlib import Path
 from typing import Any, cast
 
@@ -11,10 +12,15 @@ from cleaning_agent.application.graph.builder import (
     _after_upload_priorizacion,
     build_graph,
 )
-from cleaning_agent.application.graph.gold_nodes import gold_request
+from cleaning_agent.application.graph.gold_nodes import (
+    gold_request,
+    write_package_sidecars,
+)
 from cleaning_agent.application.graph.nodes import Dependencies
 from cleaning_agent.application.graph.state import CleaningState
 from cleaning_agent.application.graph.warehouse_nodes import cleaned_dataplor
+from cleaning_agent.domain.datamatch_policy import NO_DATAMATCH_ALERT, SKIP_ANSWER
+from cleaning_agent.entrypoints.cli import describe
 from cleaning_agent.entrypoints.cli import run_resume as cli_resume
 from tests.fakes import (
     CLIENTS_FILE,
@@ -78,13 +84,63 @@ def test_datamatch_front_comes_right_after_the_executive_report():
     assert "ask_datamatch" not in steps and "qa_explore" not in steps
 
 
+def test_datamatch_points_at_the_silver_csv_in_azure():
+    # The Front reads the DWH: the file to use is the silver CSV blob, not a local path
+    deps, *_ = make_deps()
+    assert isinstance(deps.datasets, FakeDatasets)
+    deps.datasets.inputs[RAW] = sample_df()
+    app = build_graph(deps).compile(checkpointer=InMemorySaver())
+    begin(app, "t1", "ninguno")
+    run_resume(app, "t1", {})
+    run_resume(app, "t1", {"approved": True})
+    view = run_resume(app, "t1", {"approved": True})
+
+    target = view["interrupt"]["file_to_upload"]
+    assert target.startswith("prospecting-data/silver/") and target.endswith(".csv")
+
+def test_datamatch_asks_who_is_c_and_o_with_entity_resolution_first():
+    view = describe(_to_front_datamatch(make_deps()[0]), "t1")
+    pending = view["interrupt"]
+
+    assert list(pending["modos"]) == ["entity_resolution", "iteracion", "enriquecimiento"]
+    assert ".c" in pending["question"] and ".o" in pending["question"]
+    defaults = pending["defaults"]
+    # Dataplor in .c is the silver CSV the Front read
+    assert defaults["modo"] == "entity_resolution"
+    assert defaults["dataplor_file"] == pending["file_to_upload"]
+
+
+def test_dataplor_in_c_is_read_from_the_silver_mirror_of_the_run():
+    deps, *_ = make_deps()
+    app = _to_front_datamatch(deps)
+
+    cli_resume(app, "t1", {"datamatch_file": DATAMATCH_FILE})
+
+    # The run's own silver CSV: the step reads its local mirror, not the blob address
+    used = deps.datamatch_steps.inputs[-1].dataplor_file
+    assert not used.startswith("prospecting-data/")
+    assert Path(used).parts[: len(deps.mirror_root.parts)] == deps.mirror_root.parts
+    assert used.replace("\\", "/").endswith(".csv") and "/silver/" in used.replace("\\", "/")
+
+
+def test_enrichment_is_offered_but_waits_for_its_gold_path():
+    app = _to_front_datamatch(make_deps()[0])
+
+    view = run_resume(
+        app, "t1", {"modo": "enriquecimiento", "datamatch_file": DATAMATCH_FILE}
+    )
+
+    assert _kind(view) == "front_datamatch"
+    assert "enriquecimiento" in " ".join(view["interrupt"]["errors"])
+
+
 def test_loop_done_sends_the_prospects_to_gold_then_priorizacion():
     storage = FakeStorage()
     app, deps, pending = _to_prospects(storage)
     view = pending["interrupt"]
 
     prefix = view["defaults"]["blob_prefix"]
-    assert prefix.startswith("gold/ko/mx/femsa/prospecting-data/")
+    assert prefix.startswith("gold/ko/mx/femsa/prospection/")
     name = Path(view["files"][0]).name
     assert name.startswith("prospects_pdv_trad_on_mx_femsa_") and name.endswith(".csv")
     # 10 known clients and 1 rented flat leave; the flat's CSV goes up with them
@@ -229,16 +285,18 @@ def _to_gold_package(
     return app, deps, view
 
 
-def test_gold_package_follows_the_golfo_layout_in_the_prospects_folder():
+def test_gold_package_follows_the_standard_layout_in_the_prospects_folder():
     storage = FakeStorage()
     _, deps, view = _to_gold_package(storage)
 
     request = deps.gold_package.requests[-1]
     assert request.country_name == "mexico" and request.period_label.endswith("2026")
-    assert request.clients_total == 100 and request.matched == 10
+    # Entity resolution: the steps count Dataplor points, so the client total is the
+    # client base's rows and the matched clients are the distinct .o of the cycle
+    assert request.clients_total == 4 and request.matched == 10
     pending = view["interrupt"]
     prefix = pending["defaults"]["blob_prefix"]
-    assert prefix.startswith("gold/ko/mx/femsa/prospecting-data/")
+    assert prefix.startswith("gold/ko/mx/femsa/prospection/")
     root = [Path(f).name for f in pending["files"]]
     assert any(
         n.endswith("_analisis_oportunidad_on_premise_" + request.period + ".xlsx")
@@ -305,6 +363,8 @@ def test_datamatch_result_in_the_dwh_is_downloaded_from_prospecting_data():
     local = state["datamatch"]["datamatch_file"].replace("\\", "/")
     assert local == f"data/{blob}"
     assert state["datamatch"]["clients_file"] == CLIENTS_FILE
+    # The step's summary (and so metadata and registry) names the DWH address
+    assert state["datamatch_history"][-1]["datamatch_file"] == f"prospecting-data/{blob}"
 
 
 def test_datamatch_blob_that_does_not_exist_is_asked_again():
@@ -322,7 +382,11 @@ def test_datamatch_blob_that_does_not_exist_is_asked_again():
 def test_datamatch_loop_cleans_clients_per_step_until_the_person_says_done():
     deps, *_ = make_deps()
     app = _to_front_datamatch(deps)
-    step = {"datamatch_file": DATAMATCH_FILE, "step_json": "data/front/paso1.json"}
+    step = {
+        "modo": "iteracion",
+        "datamatch_file": DATAMATCH_FILE,
+        "step_json": "data/front/paso1.json",
+    }
     deps.datasets.files.add("data/front/paso1.json")
 
     first = cli_resume(app, "t1", step)
@@ -330,7 +394,7 @@ def test_datamatch_loop_cleans_clients_per_step_until_the_person_says_done():
     prefix = first["interrupt"]["defaults"]["blob_prefix"]
     assert prefix.startswith("silver/ko/mx/femsa/data_match_process/qa_process/")
     assert prefix.endswith("/paso1")
-    assert first["interrupt"]["qa"]["clientes_restantes"] == 90
+    assert first["interrupt"]["qa"]["c_restantes"] == 90
     # The step's report goes to the date folder, the rest to the step folder
     extra = first["interrupt"]["extra_destinations"]
     assert extra[0]["destination"] == f"prospecting-data/{prefix.rsplit('/', 1)[0]}"
@@ -341,7 +405,7 @@ def test_datamatch_loop_cleans_clients_per_step_until_the_person_says_done():
 
     loop = cli_resume(app, "t1", {"approved": True})
     assert _kind(loop) == "datamatch_loop"
-    new_clients = loop["interrupt"]["new_clients_file"]
+    new_clients = loop["interrupt"]["new_c_file"]
     assert new_clients == f"prospecting-data/{prefix}/clients_bottler_femsa_paso1.csv"
 
     # Another step: the reduced base is the default client file of the next Front step
@@ -359,7 +423,7 @@ def test_datamatch_loop_cleans_clients_per_step_until_the_person_says_done():
     second_prefix = second["interrupt"]["defaults"]["blob_prefix"]
     # Same cycle folder (date of the first step) for every step
     assert second_prefix == prefix.rsplit("/", 1)[0] + "/paso2"
-    assert second["interrupt"]["qa"]["clientes_inicio"] == 90
+    assert second["interrupt"]["qa"]["c_inicio"] == 90
     cli_resume(app, "t1", {"approved": True})
 
     done = cli_resume(app, "t1", {"done": True})
@@ -371,6 +435,29 @@ def test_datamatch_loop_cleans_clients_per_step_until_the_person_says_done():
     assert [h["paso"] for h in state["datamatch_history"]] == ["paso1", "paso2"]
 
 
+def test_datamatch_is_presented_as_mandatory():
+    view = describe(_to_front_datamatch(make_deps()[0]), "t1")
+    pending = view["interrupt"]
+
+    assert "obligatorio" in pending["question"]
+    assert "skip_answer" not in pending  # no longer offered as a plain option
+    assert pending["excepcion_sin_datamatch"]["aviso"] == NO_DATAMATCH_ALERT
+    assert pending["excepcion_sin_datamatch"]["respuesta"] == SKIP_ANSWER
+    assert view["alertas_desarrollador"] == []
+
+
+def test_an_unconfirmed_skip_warns_and_asks_again_without_cancelling():
+    app = _to_front_datamatch(make_deps()[0])
+
+    # More answers than max_input_attempts: the warning never cancels the run
+    for _ in range(5):
+        view = cli_resume(app, "t1", {"skip": True})
+        assert _kind(view) == "front_datamatch"
+        assert "SIN DATAMATCH" in view["interrupt"]["errors"][0]
+        assert "confirm_no_prospection" in view["interrupt"]["errors"][0]
+    assert view["status"] == "waiting_for_human"
+
+
 def test_skipping_datamatch_goes_to_priorizacion_on_the_cleaned_csv():
     storage = FakeStorage()
     deps, *_ = make_deps(storage=storage)
@@ -379,16 +466,22 @@ def test_skipping_datamatch_goes_to_priorizacion_on_the_cleaned_csv():
     state = app.get_state({"configurable": {"thread_id": "t1"}}).values
     cleaned = Path(cleaned_dataplor(state)).name  # silver CSV of the executive report
 
-    asked = cli_resume(app, "t1", {"skip": True})
+    asked = cli_resume(app, "t1", SKIP_ANSWER)
 
     assert _kind(asked) == "ask_priorizacion"
     steps = {s["step"]: s["status"] for s in asked["steps"]}
     assert steps["fetch_datamatch"] != "done" and steps["stage_prospects"] != "done"
     # No prospects: the input is the silver CSV of the executive report
     assert asked["interrupt"]["defaults"]["input_blob"].endswith(cleaned)
-    assert "clientes" in asked["interrupt"]["notes"][0]
+    assert asked["interrupt"]["notes"][0] == NO_DATAMATCH_ALERT
+    assert "clientes" in asked["interrupt"]["notes"][1]
+    # The developer sees it in every status from here on
+    assert asked["alertas_desarrollador"] == [NO_DATAMATCH_ALERT]
 
-    cli_resume(app, "t1", {"run": True})  # priorización -> its sidecars wait
+    sidecars = cli_resume(app, "t1", {"run": True})  # priorización -> its sidecars wait
+    assert sidecars["interrupt"]["alertas_desarrollador"] == [NO_DATAMATCH_ALERT]
+    prio = [m for m in deps.staging.metadata if m.get("analisis") == "priorizacion_on_premise"]
+    assert prio and all(NO_DATAMATCH_ALERT in m["alertas"] for m in prio)
     done = cli_resume(app, "t1", {"approved": True})
 
     steps = {s["step"]: s["status"] for s in done["steps"]}
@@ -396,6 +489,29 @@ def test_skipping_datamatch_goes_to_priorizacion_on_the_cleaned_csv():
     # No Datamatch and no pre-filter client base: the gold package is not built
     assert steps["stage_gold_package"] != "done"
     assert not deps.gold_package.requests
+    lineage = next(iter(deps.lineage.documents.values()))
+    assert lineage["alertas_desarrollador"] == [NO_DATAMATCH_ALERT]
+
+
+def test_without_datamatch_the_client_package_carries_no_alert(tmp_path: Path):
+    deps, *_ = make_deps()
+    state = cast(
+        CleaningState, _skipped_state("data/raw/bo/embol/insumos/clientes.csv")
+    )
+    request = gold_request(deps, state, tmp_path)
+    result = deps.gold_package.build(request)
+
+    staged, registry, qa = write_package_sidecars(
+        deps, state, request, result, "gold/ko/bo/embol/prospection/20261202", "20261202"
+    )
+
+    assert qa["qa_ok"] and staged
+    gold = [m for m in deps.staging.metadata if m.get("analisis") == "paquete_gold_prospeccion"]
+    assert len(gold) == 6
+    # Client deliverables and their sidecars: no developer alert anywhere
+    assert "SIN DATAMATCH" not in json.dumps(gold, ensure_ascii=False).upper()
+    assert "SIN DATAMATCH" not in json.dumps(registry, ensure_ascii=False).upper()
+    assert all(m["alertas"] == [] for m in gold)
 
 
 def test_skip_after_a_datamatch_step_builds_the_prospects():
@@ -406,12 +522,16 @@ def test_skip_after_a_datamatch_step_builds_the_prospects():
     again = cli_resume(app, "t1", {"done": False})
     assert _kind(again) == "front_datamatch"
 
+    assert again["interrupt"]["done_answer"] == {"skip": True}
     view = cli_resume(app, "t1", {"skip": True})
 
+    # After a step, skip just means "done": no confirmation, no alert
     assert (
         _kind(view) == "confirm_layer_upload" and view["interrupt"]["layer"] == "gold"
     )
     assert Path(view["interrupt"]["files"][0]).name.startswith("prospects_")
+    assert view["alertas_desarrollador"] == []
+    assert view["interrupt"]["alertas_desarrollador"] == []
 
 
 def test_skip_must_be_true_to_skip_datamatch():
@@ -473,6 +593,24 @@ def test_without_datamatch_the_package_uses_the_prefilter_client_base():
     assert _after_upload_priorizacion(upload_done) == "continue"
 
 
+def test_package_reads_the_mirror_of_a_dwh_client_base():
+    # The history names the DWH address (metadata rule); the package must read the
+    # local copy fetch_datamatch downloaded, not the address itself
+    deps, *_ = make_deps()
+    blob = "bronze/ko/bo/embol/clients/zona/20261202/clientes_validados.csv"
+    state = {
+        **_skipped_state(""),
+        "datamatch_history": [
+            {"clients_file": f"prospecting-data/{blob}", "c_inicio": 4, "c_con_match": 1}
+        ],
+    }
+
+    request = gold_request(deps, cast(CleaningState, state), Path("g"))
+
+    assert Path(request.clients_file) == deps.mirror_root / blob
+    assert (request.matched, request.clients_total) == (1, 4)
+
+
 def test_without_datamatch_nor_client_base_the_run_ends_after_priorizacion():
     deps, *_ = make_deps()
     state = cast(CleaningState, {**_skipped_state(""), "status": "uploaded"})
@@ -523,3 +661,73 @@ def test_ko_leaves_out_channel_cat_only_when_the_dataplor_has_none():
     assert "channel_cat" in ko_columns(False, list(KO_COLUMNS))
     # A required column is never dropped: the select still fails loudly without it
     assert "prioridad" in ko_columns(False, ["poi_ref"])
+
+
+def _plan_view(deps: Dependencies) -> tuple[Any, dict[str, Any]]:
+    assert isinstance(deps.datasets, FakeDatasets)
+    deps.datasets.inputs[RAW] = sample_df()
+    app = build_graph(deps).compile(checkpointer=InMemorySaver())
+    begin(app, "t1", "ninguno")
+    view = run_resume(app, "t1", {})
+    assert _kind(view) == "confirm_plan", view
+    return app, view
+
+
+def test_plan_offers_report_formats_without_a_no_report_option():
+    _, view = _plan_view(make_deps()[0])
+
+    offer = view["interrupt"]["report_formats"]
+    assert offer["recomendado"] == "html_excel"
+    assert set(offer["opciones"]) == {"html_excel", "html", "todos"}
+    assert view["interrupt"]["answer_format"]["report_formats"] == "html_excel"
+
+
+def test_no_report_is_not_accepted():
+    app, _ = _plan_view(make_deps()[0])
+
+    view = run_resume(app, "t1", {"approved": True, "report_formats": "ninguno"})
+
+    assert _kind(view) == "confirm_plan" and view["interrupt"]["errors"]
+
+
+@pytest.mark.parametrize(
+    ("choice", "files"),
+    [
+        (None, ("html", "xlsx")),
+        ("html", ("html",)),
+        ("todos", ("html", "xlsx", "pdf")),
+    ],
+)
+def test_report_is_written_only_in_the_chosen_formats(choice, files):
+    deps, *_ = make_deps()
+    deps.executive_report.with_xlsx = True
+    app, _ = _plan_view(deps)
+    answer: dict[str, Any] = {"approved": True}
+    if choice:
+        answer["report_formats"] = choice
+
+    run_resume(app, "t1", answer)  # plan -> cleaning -> franchise review
+    run_resume(app, "t1", {"approved": True})  # publish -> report
+
+    assert deps.executive_report.formats[-1] == files
+
+
+def test_runs_planned_before_the_option_keep_the_three_formats():
+    from cleaning_agent.application.graph.nodes import report_formats
+
+    assert report_formats(cast(CleaningState, {})) == ("html", "xlsx", "pdf")
+
+
+def test_registry_names_the_silver_csv_and_dwh_datamatch_addresses():
+    from cleaning_agent.application.graph.gold_nodes import (
+        _dataplor_clean,
+        _dwh_or_unknown,
+    )
+
+    state = {"silver_file": "prospecting-data/silver/ko/mx/femsa/dataplor/x/20261202/pdv.csv"}
+    assert _dataplor_clean(state) == state["silver_file"]  # never a qa_process report
+    containers = ("prospecting-data",)
+    assert _dwh_or_unknown("data/runs/t/combinado.csv", containers) == "POR COMPLETAR"
+    dwh = "prospecting-data/gold/ko/mx/femsa/prospection/20260312/x/final_output.csv"
+    assert _dwh_or_unknown(dwh, containers) == dwh
+

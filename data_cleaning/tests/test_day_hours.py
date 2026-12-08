@@ -50,7 +50,7 @@ def test_an_export_that_already_has_hours_is_left_alone():
 
 def test_prospects_carry_the_hours_when_silver_has_only_open_close(tmp_path: Path):
     _split_hours().write_csv(tmp_path / "cleaned.csv")
-    pl.DataFrame({"id.o": ["c1"], "id.c": ["d3"]}).write_csv(tmp_path / "m1.csv")
+    pl.DataFrame({"id.c": ["c1"], "id.o": ["d3"]}).write_csv(tmp_path / "m1.csv")
 
     result = FileDatamatchSteps(tmp_path, BRAND).build_prospects(
         "cleaned.csv", ["m1.csv"], tmp_path / "gold/prospects.csv"

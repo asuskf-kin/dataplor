@@ -47,22 +47,30 @@ dataplor_raw:
   # Contenedor por defecto del resultado del Front (CSV limpio + json_config.json)
   front_container: "prospection-datacleaning"
   local_dir: "data/raw"   # se descarga en data/raw/<pais>/<bottler>/dataplor_raw/
+  # Formato del bronze que va al Front (usuario, 2026-12-03): se sube UNO, el que elija la
+  # persona. Se recomienda CSV (el Front falló con parquet); por encima de este tamaño
+  # estimado del CSV (MB, ~5 × el parquet) se recomienda parquet por ser muy pesado.
+  bronze_parquet_above_csv_mb: 1024
 
 # Datawarehouse de prod: capas drop_zone -> bronze -> silver -> gold, fecha yyyymmdd.
 # Cada archivo se sube con su _metadata.json (QA, orígenes, linaje) y _qa.html, siempre
 # preguntando antes. El espejo local replica la misma ruta bajo mirror_dir.
 dwh:
   container: "prospecting-data"
-  path_template: "{layer}/ko/{pais}/{bottler}/dataplor/{fecha}"   # ej. bronze/ko/ar/andina/dataplor/20261109 (+ /distance | /clients_bottler)
+  # {alcance} = zona y segmento de la corrida (p. ej. coyoacan_nocturnos), obligatorio desde 2026-12-03:
+  # una carpeta con solo la fecha no dice qué cubre. Las corridas anteriores no lo tienen y omiten esa carpeta.
+  path_template: "{layer}/ko/{pais}/{bottler}/dataplor/{alcance}/{fecha}"   # ej. bronze/ko/mx/femsa/dataplor/coyoacan_nocturnos/20261202 (+ /distance | /clients_bottler)
   mirror_dir: "data"
 
 # Paso 1 bottler: valida la base de clientes antes de Datamatch (comando `clean-clients`),
 # con las mismas reglas que la validación de clientes de Customer Potential (dw_validar):
 # canal, coordenada válida, dentro del país (polígono oficial, sin tolerancia; lat/lon
 # invertidas o sin signo se corrigen), coordenada única y no aislado (20 km).
-# Destino = el de los clientes validados del DWH (bronze/ko/{pais}/{bottler}/clients/{fecha}).
+# Destino = silver/ko/{pais}/{bottler}/clients/{fecha}: la base lista para usarse queda en silver,
+# porque el Datamatch del Front y todo paso que escribe en gold leen solo de silver (usuario 2026-12-03).
+# La maestra cruda del cliente sigue entrando por bronze.
 clients_bottler:
-  output_template: "bronze/ko/{pais}/{bottler}/clients/{fecha}"
+  output_template: "silver/ko/{pais}/{bottler}/clients/{alcance}/{fecha}"
   countries:
     ar:
       name: "Argentina"
@@ -130,19 +138,25 @@ datamatch:
   thresholds:
     match: 0.71
     super_match: 0.80
-  # Ciclo de Datamatch (Front <-> agente): por cada paso, los clientes con
-  # total_score > este valor ya tienen su punto Dataplor y salen de la base; la base
-  # reducida va a silver/.../data_match_process/qa_process/<fecha>/<paso>/ para el
-  # siguiente paso (<fecha> = día del primer paso del ciclo).
+  # Ciclo de Datamatch (Front <-> agente). El Front hace un left join ponderado: cada
+  # fila de .c (client) se queda con su mejor .o (options). Quién va en cada lado se
+  # pregunta en cada corrida (modo, 2026-12-03):
+  #   entity_resolution (por defecto): .c = Dataplor, .o = clientes; prospectos = id.c sin
+  #     match, con el umbral del Front (laxo a propósito).
+  #   iteracion: .c = clientes, .o = Dataplor; los clientes con total_score > este valor
+  #     salen de la base paso a paso y los puntos Dataplor que nadie tomó son los prospectos.
+  #   enriquecimiento: mismos lados que iteracion; entrega clientes con su match.
+  # La base .c que queda va a silver/.../data_match_process/qa_process/<alcance>/<fecha>/<paso>/
+  # para un paso siguiente (<fecha> = día del primer paso del ciclo).
   step_cleanup_threshold: 0.5
   # Prospectos (Dataplor limpio sin los clientes ya encontrados): primer dato de gold
-  prospects_template: "{layer}/ko/{pais}/{bottler}/prospecting-data/{fecha}"
-  qa_process_template: "{layer}/ko/{pais}/{bottler}/data_match_process/qa_process/{fecha}"
-  # Columnas del resultado del Front: .c = Dataplor (posibles prospectos), .o = clientes
-  # del bottler (usuario 2026-12-04; domain/front_datamatch.py)
+  prospects_template: "{layer}/ko/{pais}/{bottler}/prospection/{alcance}/{fecha}"
+  qa_process_template: "{layer}/ko/{pais}/{bottler}/data_match_process/qa_process/{alcance}/{fecha}"
+  # Columnas del resultado del Front (.c / .o según el modo) y, si el JSON del paso no
+  # las trae, el id de la base de clientes y del Dataplor limpio
   step_columns:
-    match_client_id: "id.o"
-    match_dataplor_id: "id.c"
+    match_c_id: "id.c"
+    match_o_id: "id.o"
     score: "total_score"
     client_id: "pos_id"
     dataplor_id: "dataplor_id"
@@ -177,9 +191,9 @@ sales_priority:
     andina:
       column: "pos_channel"
 
-# Paquete gold de entrega (modelo: paquete aprobado de Golfo). Va en la carpeta gold de los
+# Paquete gold de entrega (formato estandarizado). Va en la carpeta gold de los
 # prospectos: Excel de oportunidad + deck en la raíz, results_ko/ y results_bottler/ con su CSV
-# y su mapa offline (sin API). KO no lleva nombres, coordenadas ni datos de clientes.
+# y su mapa (Leaflet + Esri, sin API key). KO no lleva nombres, coordenadas ni datos de clientes.
 gold_package:
   deck_template: "cleaning_agent/adapters/assets/prospecting_deck_template.pptx"
   # Nombre del cliente en el deck; {bottler} = embotellador (ej. Andina)
@@ -193,6 +207,9 @@ gold_package:
     longitude: "pos_longitude"
     city: "pos_city"
     reference: ["pos_id", "pos_gerencia", "pos_name", "pos_jefatura"]
+    # Encabezado de cada columna anterior en el CSV BOTTLER (ref_<etiqueta>_cercano), como el
+    # formato estandarizado (usuario, 2026-12-03)
+    reference_labels: ["ID", "Descripción Estado", "NombreCliente", "Jefatura"]
   # Bases con otros nombres, por "<pais>_<bottler>": solo las llaves que cambian.
   # Embonor CL (usuario 2026-12-04): la planta en vez del gerente y el jefe de venta,
   # que son nombres de personas y no van en el entregable
@@ -210,9 +227,8 @@ registro_prospeccion:
   registrado_por: ""
 
 # Guardar entregables en Azure Blob Storage (siempre pide confirmación antes de subir).
-# Credenciales SOLO por variables de entorno (ver .env.example):
-#   AZURE_STORAGE_ACCOUNT_URL (recomendado, usa az login / identidad administrada)
-#   o AZURE_STORAGE_CONNECTION_STRING.
+# Acceso solo por Azure AD (ver .env.example): AZURE_STORAGE_ACCOUNT_URL + az login
+# (o identidad administrada). Ningún secreto en disco.
 azure_storage:
   container: ""
   # Placeholders: {country}, {bottler}, {date}

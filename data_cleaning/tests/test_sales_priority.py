@@ -969,7 +969,7 @@ def test_sales_priority_is_asked_after_the_gold_package_and_can_be_skipped():
     assert "dataplor_on_premise_priority_femsa_mexico_" in defaults["priority_file"]
     assert defaults["client_channel_column"] == "pos_channel"
     assert question["output_dir"].startswith(
-        "prospecting-data/gold/ko/mx/femsa/prospecting-data/"
+        "prospecting-data/gold/ko/mx/femsa/prospection/"
     ) and question["output_dir"].endswith("/sales_priority")
 
     done = cli_resume(app, "t1", {"run": False})
@@ -998,7 +998,7 @@ def test_sales_priority_runs_and_uploads_to_the_gold_package_folder():
     pending = staged["interrupt"]
     assert pending["layer"] == "gold" and pending["qa"]["qa_ok"]
     prefix = pending["defaults"]["blob_prefix"]
-    assert prefix.startswith("gold/ko/mx/femsa/prospecting-data/")
+    assert prefix.startswith("gold/ko/mx/femsa/prospection/")
     assert prefix.endswith("/sales_priority")
     names = [Path(f).name for f in pending["files"]]
     assert any(

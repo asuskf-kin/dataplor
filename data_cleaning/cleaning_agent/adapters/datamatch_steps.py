@@ -1,13 +1,14 @@
 """DatamatchStepPort adapter: one step of the Front <-> agent Datamatch loop.
 
-Reads the Datamatch result of the Front and the client base used in that step, drops
-the clients that already found their Dataplor point (score above the threshold) and
-writes, into the step folder of the silver mirror:
+Reads the Datamatch result of the Front and the .c base used in that step (Dataplor or
+the bottler's clients, by mode), drops the .c rows that already have their match in .o
+(score above the threshold) and writes, into the step folder of the silver mirror:
 
-- ``clients_bottler_<cliente>_<paso>.csv``: the reduced client base for the next step;
-- ``datamatch_matches_<cliente>_<paso>.csv``: the matched rows of this step;
-- ``<paso>.json``: the Front parameters of this step (copied as received);
-- ``qa_process_report_<cliente>.xlsx``: ONE on-brand Excel for the whole cycle, in the
+- ``dataplor_restante_<bottler>_<paso>.csv`` or ``clients_bottler_<bottler>_<paso>.csv``:
+  the .c base left, input of an optional next step;
+- ``datamatch_matches_<bottler>_<paso>.csv``: the matched rows of this step;
+- ``<paso>.json``: the Front parameters of this step (without the person in charge);
+- ``qa_process_report_<bottler>.xlsx``: ONE on-brand Excel for the whole cycle, in the
   date folder (one level up). Each step rewrites it with the history and the matches
   of every step folder found next to it (user, 2026-11-11: "no es únicamente del paso 1").
 
@@ -17,7 +18,6 @@ identifiers reach the Excel and the logs (never names, addresses or coordinates)
 
 import json
 import logging
-import shutil
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
@@ -43,8 +43,13 @@ from cleaning_agent.adapters.filesystem import resolve
 from cleaning_agent.adapters.xlsx_brand import XlsxStyle, band, section, table
 from cleaning_agent.domain.cleaning.hours_filter import with_day_hours
 from cleaning_agent.domain.datamatch_steps import (
+    CLIENTS_LABEL,
+    DATAPLOR_ID_COL,
     LODGING_FILE_SUFFIX,
     LODGING_REASON,
+    check_sides,
+    dataplor_ids,
+    dataplor_in_c,
     drop_known_points,
     lodging_rentals,
     lodging_term,
@@ -53,19 +58,14 @@ from cleaning_agent.domain.datamatch_steps import (
     match_quality,
     matched_rows,
     out_of_territory,
-    remaining_clients,
+    remaining_c_rows,
     rows_in_base,
     score_bins,
+    side_labels,
+    step_count,
     step_summary,
 )
-from cleaning_agent.domain.front_datamatch import (
-    CLIENT_ID,
-    CLIENT_SECTION,
-    PROSPECT_ID,
-    client_col,
-    front_id,
-    prospect_col,
-)
+from cleaning_agent.domain.front_datamatch import front_id
 from cleaning_agent.domain.models import (
     DatamatchInputs,
     DatamatchStepResult,
@@ -87,20 +87,21 @@ LODGING_COLUMNS = (
     "longitude",
 )
 
-# Front output (Datamatch): ".c" = Dataplor (prospects), ".o" = client base
-# (domain/front_datamatch.py, user 2026-12-04)
+# Front output (Datamatch): every ".c" row keeps its best ".o" option. Who is on each
+# side depends on the mode (domain/datamatch_steps.py); the id column of each file
+# comes from the step JSON, these are the fallbacks.
 DEFAULT_COLUMNS = {
-    "match_client_id": CLIENT_ID,
-    "match_dataplor_id": PROSPECT_ID,
+    "match_c_id": "id.c",
+    "match_o_id": "id.o",
     "score": "total_score",
+    # Id column of the bottler's client base and of the cleaned Dataplor
     "client_id": "pos_id",
-    # Column of the cleaned Dataplor that the Dataplor-side id points to
     "dataplor_id": "dataplor_id",
 }
 # Only identifiers and scores go to the Excel: never names, addresses or coordinates
 MATCH_REPORT_COLUMNS = (
-    PROSPECT_ID,
-    CLIENT_ID,
+    "id.c",
+    "id.o",
     "match_por",
     "causa",
     "total_score",
@@ -110,14 +111,9 @@ MATCH_REPORT_COLUMNS = (
     "distance_score",
     "distance",
 )
-# Client and Dataplor coordinates in the Front output: only used to measure the match
+# .c and .o coordinates in the Front output: only used to measure the match
 # distance, never written to a report
-MATCH_COORDINATES = (
-    client_col("latitude"),
-    client_col("longitude"),
-    prospect_col("latitude"),
-    prospect_col("longitude"),
-)
+MATCH_COORDINATES = ("latitude.c", "longitude.c", "latitude.o", "longitude.o")
 REPORT_NAME = "qa_process_report_{client}.xlsx"
 STEP_COLUMN = "paso"
 # Province column of the cleaned Dataplor (out-of-territory filter)
@@ -152,7 +148,7 @@ class FileDatamatchSteps:
         they match the client base and the cleaned Dataplor as received."""
         ids = [
             self.columns[k]
-            for k in ("match_client_id", "match_dataplor_id")
+            for k in ("match_c_id", "match_o_id")
             if self.columns[k] in datamatch.columns
         ]
         return datamatch.with_columns(front_id(c) for c in ids)
@@ -245,8 +241,8 @@ class FileDatamatchSteps:
         return [str(report)]
 
     def _taken_before(self, report_dir: Path, client: str, folder: str) -> pl.Series:
-        """Dataplor ids matched in the earlier steps of this cycle (their step folders)."""
-        column = self.columns["match_dataplor_id"]
+        """``.o`` ids matched in the earlier steps of this cycle (their step folders)."""
+        column = self.columns["match_o_id"]
         ids = [
             self._read_csv(path).get_column(column)
             for path in sorted(report_dir.glob(f"*/datamatch_matches_{client}_*.csv"))
@@ -265,13 +261,13 @@ class FileDatamatchSteps:
         non_beverage: Mapping[str, str] | None = None,
     ) -> ProspectsResult:
         """Writes the cleaned Dataplor without the points matched in any loop step."""
-        dataplor_id = self.columns["match_dataplor_id"]
+        dataplor_id = DATAPLOR_ID_COL
         # Each matches file lives in its step folder (.../paso1/datamatch_matches_...)
         matched = pl.concat(
             [
-                self._read_csv(resolve(self.project_root, f))
-                .select(pl.col(dataplor_id).cast(pl.Utf8))
-                .with_columns(pl.lit(Path(f).parent.name).alias("paso"))
+                dataplor_ids(self._read_csv(resolve(self.project_root, f))).with_columns(
+                    pl.lit(Path(f).parent.name).alias("paso")
+                )
                 for f in match_files
             ]
         ).drop_nulls(dataplor_id)
@@ -390,27 +386,45 @@ class FileDatamatchSteps:
         correlation_id: str,
     ) -> DatamatchStepResult:
         params = self._front_params(inputs.step_json)
-        client_id = str(
-            ((params.get(CLIENT_SECTION) or {}).get("columns") or {}).get("id")
-            or self.columns["client_id"]
+        sides = side_labels(inputs.modo)
+        # The .c base of this step: Dataplor (entity resolution) or the client base
+        base_file = inputs.dataplor_file if dataplor_in_c(inputs.modo) else inputs.clients_file
+        if not base_file:
+            raise DatamatchStepError(f"no file for .c ({sides['c']}) in this step")
+        check_sides(params, inputs.modo, base_file, inputs.clients_file)
+        default_id = self.columns[
+            "dataplor_id" if dataplor_in_c(inputs.modo) else "client_id"
+        ]
+        # The JSON's "client" section is .c, whoever is in it
+        c_id = str(
+            ((params.get("client") or {}).get("columns") or {}).get("id") or default_id
         )
-        match_id, score = self.columns["match_client_id"], self.columns["score"]
+        front_threshold = (params.get("parameters") or {}).get("threshold")
+        if (
+            dataplor_in_c(inputs.modo)
+            and inputs.umbral is None
+            and isinstance(front_threshold, int | float)
+        ):
+            # Entity resolution is lax on purpose (user, 2026-12-03): the Front's own
+            # threshold decides, so a Dataplor point is new only if no client is close
+            threshold = float(front_threshold)
+        match_id, score = self.columns["match_c_id"], self.columns["score"]
         datamatch = self._front_ids(
             self._read_csv(resolve(self.project_root, inputs.datamatch_file))
         )
-        clients = self._read_csv(resolve(self.project_root, inputs.clients_file))
+        c_base = self._read_csv(resolve(self.project_root, base_file))
         for frame, needed, name in (
             (datamatch, (match_id, score), "Datamatch result"),
-            (clients, (client_id,), "client base"),
+            (c_base, (c_id,), f".c base ({sides['c']})"),
         ):
             missing = [c for c in needed if c not in frame.columns]
             if missing:
                 raise DatamatchStepError(f"{name} has no column(s) {missing}")
         outside_base = 0
         if inputs.filtrar_a_base:
-            datamatch, outside_base = rows_in_base(datamatch, match_id, clients, client_id)
+            datamatch, outside_base = rows_in_base(datamatch, match_id, c_base, c_id)
             logger.warning(
-                "Datamatch %s: %d clients of the Front result are not in the step base "
+                "Datamatch %s: %d .c rows of the Front result are not in the step .c base "
                 "and were dropped (filtrar_a_base)",
                 folder,
                 outside_base,
@@ -420,7 +434,7 @@ class FileDatamatchSteps:
         all_distances = match_distance_m(datamatch, *MATCH_COORDINATES)
         if max_distance is not None and all_distances is None:
             raise DatamatchStepError(
-                "distancia_match_m needs the client and Dataplor coordinates "
+                "distancia_match_m needs the .c and .o coordinates "
                 f"{list(MATCH_COORDINATES)} in the Datamatch result"
             )
         matched = matched_rows(
@@ -429,9 +443,20 @@ class FileDatamatchSteps:
             threshold,
             all_distances,
             max_distance,
-            self.columns["match_dataplor_id"],
+            self.columns["match_o_id"],
             score_rule=not inputs.solo_distancia,
         )
+        rejected = 0
+        if inputs.rechazar_matches:
+            # Reviewed by the person: these .c rows are not the same place as their .o
+            reject = pl.col(match_id).cast(pl.Utf8).is_in(inputs.rechazar_matches)
+            rejected = matched.filter(reject).height
+            missing_ids = len(set(inputs.rechazar_matches)) - rejected
+            if missing_ids:
+                raise DatamatchStepError(
+                    f"rechazar_matches: {missing_ids} id(s) are not matches of this step"
+                )
+            matched = matched.filter(~reject)
         matched = match_causes(
             matched,
             score,
@@ -439,9 +464,9 @@ class FileDatamatchSteps:
             match_distance_m(matched, *MATCH_COORDINATES),
             max_distance,
         )
-        kept = remaining_clients(clients, client_id, matched.get_column(match_id))
+        kept = remaining_c_rows(c_base, c_id, matched.get_column(match_id))
         summary = step_summary(
-            clients.height,
+            c_base.height,
             matched,
             kept.height,
             score,
@@ -452,22 +477,35 @@ class FileDatamatchSteps:
         if not summary["cuadra"]:
             # A matched id that is not in the base would make the counts lie
             raise DatamatchStepError(
-                f"Counts do not add up: {summary['clientes_inicio']:,} != "
-                f"{summary['clientes_con_match']:,} + {summary['clientes_restantes']:,}"
+                f"Counts do not add up: {summary['c_inicio']:,} != "
+                f"{summary['c_con_match']:,} + {summary['c_restantes']:,}"
             )
 
         out_dir.mkdir(parents=True, exist_ok=True)
         name = inputs.client_name.lower()
-        clients_out = out_dir / f"clients_bottler_{name}_{folder}.csv"
+        base_name = "dataplor_restante" if dataplor_in_c(inputs.modo) else "clients_bottler"
+        c_out = out_dir / f"{base_name}_{name}_{folder}.csv"
         matches_out = out_dir / f"datamatch_matches_{name}_{folder}.csv"
         # Excel-safe (BOM, CRLF, no quoted field): people open both; the Front reads
-        # the reduced base back as the client base of the next step
-        write_csv(kept, clients_out)
-        write_csv(matched, matches_out)
-        files = [str(clients_out), str(matches_out)]
+        # the .c base left back as the .c base of the next step
+        write_csv(kept, c_out)
+        # dataplor_id: Dataplor id of each match, whatever its side (prospects read it)
+        dataplor_match_col = match_id if dataplor_in_c(inputs.modo) else self.columns["match_o_id"]
+        write_csv(
+            matched.with_columns(pl.col(dataplor_match_col).alias(DATAPLOR_ID_COL)), matches_out
+        )
+        files = [str(c_out), str(matches_out)]
         if inputs.step_json:
             json_out = out_dir / f"{folder}.json"
-            shutil.copyfile(resolve(self.project_root, inputs.step_json), json_out)
+            # The JSON is uploaded to silver: without the person in charge (personal data)
+            json_out.write_text(
+                json.dumps(
+                    {k: v for k, v in params.items() if k not in PRIVATE_JSON_KEYS},
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
             files.append(str(json_out))
 
         step = {
@@ -475,9 +513,13 @@ class FileDatamatchSteps:
             "fecha": datetime.now().strftime("%Y-%m-%d %H:%M"),
             **summary,
             "umbral_front": (params.get("parameters") or {}).get("threshold"),
+            "modo": inputs.modo,
+            "lado_c": sides["c"],
+            "lado_o": sides["o"],
             "datamatch_file": inputs.datamatch_file,
             "clients_file": inputs.clients_file,
-            "nuevo_client_bottler": clients_out.name,
+            "dataplor_file": inputs.dataplor_file,
+            "nueva_base_c": c_out.name,
             "accion": step_action(summary),
             "enfoque": inputs.enfoque or step_focus(params),
         }
@@ -485,17 +527,39 @@ class FileDatamatchSteps:
             matched,
             match_distance_m(matched, *MATCH_COORDINATES),
             match_id,
-            self.columns["match_dataplor_id"],
+            self.columns["match_o_id"],
             score,
             threshold,
             max_distance,
             self._taken_before(report_dir, name, folder),
+            o_can_repeat=dataplor_in_c(inputs.modo),
         )
+        if dataplor_in_c(inputs.modo):
+            # Clients (.o) that are the match of at least one Dataplor point in the cycle:
+            # one client can serve several points, so it is counted once
+            o_col = self.columns["match_o_id"]
+            current = (
+                matched.get_column(o_col).cast(pl.Utf8)
+                if o_col in matched.columns
+                else pl.Series(o_col, [], dtype=pl.Utf8)
+            )
+            step["clientes_con_match_acumulado"] = (
+                pl.concat([self._taken_before(report_dir, name, folder).cast(pl.Utf8), current])
+                .drop_nulls()
+                .n_unique()
+            )
+        if rejected:
+            # The person's decision, visible in the step QA, the cycle log and lineage
+            step["matches_rechazados"] = sorted(inputs.rechazar_matches)
+            quality["alertas"].append(
+                f"{rejected:,} match(es) rechazados tras revisión de la persona "
+                "(rechazar_matches): esas filas .c siguen sin match"
+            )
         if inputs.filtrar_a_base:
             # Visible in the step QA and the cycle log: the Front's own counts differ
-            step["clientes_fuera_de_base"] = outside_base
+            step["c_fuera_de_base"] = outside_base
             quality["alertas"].append(
-                f"El Front corrió con otra base: {outside_base:,} clientes de su resultado "
+                f"El Front corrió con otra base: {outside_base:,} filas .c de su resultado "
                 "no están en la base de este paso y se descartaron (filtrar_a_base)"
             )
         step["calidad"] = quality
@@ -516,9 +580,8 @@ class FileDatamatchSteps:
         )
         files.append(str(qa_out))
 
-        # Decision page: client names side by side, so it is written but never listed
+        # Decision page: .c and .o names side by side (client data), so it is written but never listed
         # among the files to upload (see datamatch_threshold_page)
-        front_threshold = (params.get("parameters") or {}).get("threshold")
         threshold_out = out_dir / f"datamatch_{name}_{folder}_umbral.html"
         threshold_out.write_text(
             threshold_page(
@@ -557,16 +620,16 @@ class FileDatamatchSteps:
         )
         files.append(str(report))
         logger.info(
-            "[cid=%s] Datamatch %s: %s clients -> %s matched (score > %s) -> %s left",
+            "[cid=%s] Datamatch %s: %s .c rows -> %s matched (score > %s) -> %s left",
             correlation_id,
             folder,
-            f"{summary['clientes_inicio']:,}",
-            f"{summary['clientes_con_match']:,}",
+            f"{summary['c_inicio']:,}",
+            f"{summary['c_con_match']:,}",
             threshold,
-            f"{summary['clientes_restantes']:,}",
+            f"{summary['c_restantes']:,}",
         )
         return DatamatchStepResult(
-            files=files, clients_file=str(clients_out), summary=step
+            files=files, c_file=str(c_out), summary=step
         )
 
 
@@ -591,30 +654,33 @@ def _summary_sheet(
     ws.title = "Resumen"
     for letter, width in zip("ABCDEF", (2, 14, 52, 16, 16, 14), strict=True):
         ws.column_dimensions[letter].width = width
-    original = int(history[0]["clientes_inicio"]) if history else 0
-    found_total = sum(int(h["clientes_con_match"]) for h in history)
-    left = int(step["clientes_restantes"])
+    original = step_count(history[0], "inicio") if history else 0
+    found_total = sum(step_count(h, "con_match") for h in history)
+    left = step_count(step, "restantes")
+    # What .c and .o hold this run (steps before 2026-12-03: clients in .c)
+    side_c = str(step.get("lado_c") or CLIENTS_LABEL)
+    side_o = str(step.get("lado_o") or "dataplor")
     row = band(
         ws,
         style,
-        "QA Datamatch · bitácora del ciclo",
-        f"De {original:,} clientes, {found_total:,} ya tienen su punto Dataplor "
+        f"QA Datamatch · bitácora del ciclo · modo {step.get('modo') or 'iteracion'}",
+        f"De {original:,} filas .c ({side_c}), {found_total:,} tienen match en {side_o} "
         f"y quedan {left:,} · {len(history)} paso(s)",
         6,
     )
 
     row = section(ws, style, row, "Resultado del ciclo")
     kpis: list[tuple[str, int, str]] = [
-        ("Clientes en la base original", original, ""),
+        (f"Base .c original ({side_c})", original, ""),
         (
             "Salieron con match (todos los pasos)",
             found_total,
             f"{round(found_total / original * 100, 2) if original else 0}% de la base",
         ),
         (
-            "Clientes que siguen sin su punto Dataplor (base para el siguiente paso)",
+            f"{side_c.capitalize()} sin match (base .c de un siguiente paso)",
             left,
-            step["nuevo_client_bottler"],
+            str(step.get("nueva_base_c") or step.get("nuevo_client_bottler") or ""),
         ),
     ]
     if closing:
@@ -635,7 +701,7 @@ def _summary_sheet(
         number.alignment = Alignment(horizontal="right")
         ws.cell(row, 5, note).font = style.muted
         row += 1
-    # The figure the person decides on: how many clients are still left
+    # The figure the person decides on: how many .c rows are still left
     ws.cell(row - (2 if closing else 1), 4).fill = style.accent
     row += 1
 
@@ -650,8 +716,8 @@ def _summary_sheet(
             [
                 h["paso"],
                 h.get("accion") or step_action(h),
-                int(h["clientes_con_match"]),
-                int(h["clientes_restantes"]),
+                step_count(h, "con_match"),
+                step_count(h, "restantes"),
                 h["pct_encontrado"],
             ]
             for h in history
@@ -664,7 +730,9 @@ def _summary_sheet(
     row += 1
 
     if closing:
-        row = section(ws, style, row, "Después del ciclo: prospectos (puntos Dataplor, no clientes)")
+        row = section(
+            ws, style, row, "Después del ciclo: prospectos (puntos Dataplor, no clientes)"
+        )
         first_table_row = row
         row = table(
             ws,
@@ -680,12 +748,12 @@ def _summary_sheet(
         row += 1
 
     # Funnel: the base after each step, as a horizontal bar chart (native Excel chart)
-    row = section(ws, style, row, "Embudo: clientes que siguen sin su punto Dataplor")
+    row = section(ws, style, row, f"Embudo: {side_c} (.c) que siguen sin match")
     data_row = row
     ws.cell(data_row, 2, "Etapa").font = style.muted
-    ws.cell(data_row, 4, "Clientes").font = style.muted
+    ws.cell(data_row, 4, "Filas .c").font = style.muted
     stages = [("Base original", original)] + [
-        (f"Tras {h['paso']}", int(h["clientes_restantes"])) for h in history
+        (f"Tras {h['paso']}", step_count(h, "restantes")) for h in history
     ]
     for i, (label, value) in enumerate(stages, start=1):
         ws.cell(data_row + i, 2, label).font = style.body
@@ -737,7 +805,7 @@ WEIGHT_FOCUS = {
 
 
 def step_action(step: dict[str, Any]) -> str:
-    """What took clients out in a step, as the person decided it."""
+    """What took .c rows out in a step, as the person decided it."""
     distance = step.get("distancia_match_m")
     score = f"total_score > {step['umbral_limpieza']}"
     if distance is None:
@@ -841,9 +909,9 @@ def _write_report(
             [
                 h["paso"],
                 h["fecha"],
-                h["clientes_inicio"],
-                h["clientes_con_match"],
-                h["clientes_restantes"],
+                step_count(h, "inicio"),
+                step_count(h, "con_match"),
+                step_count(h, "restantes"),
                 h["pct_encontrado"],
                 h["umbral_limpieza"],
                 h.get("umbral_front") or "—",
@@ -857,12 +925,12 @@ def _write_report(
     if history:
         # Closing row: what the cycle took out and the base left by the person's decisions
         end = row + len(history) + 1
-        original = int(history[0]["clientes_inicio"])
-        found = sum(int(h["clientes_con_match"]) for h in history)
+        original = step_count(history[0], "inicio")
+        found = sum(step_count(h, "con_match") for h in history)
         ws.cell(end, 1, "Total ciclo").font = style.number
         ws.cell(end, 3, original).font = style.number
         ws.cell(end, 4, found).font = style.number
-        left = ws.cell(end, 5, int(history[-1]["clientes_restantes"]))
+        left = ws.cell(end, 5, step_count(history[-1], "restantes"))
         left.font = style.number
         left.fill = style.accent
         ws.cell(end, 6, round(found / original * 100, 2) if original else 0).font = style.number
@@ -899,7 +967,7 @@ def _write_report(
         ws,
         style,
         "QA Datamatch",
-        "Clientes que tomamos como match en cada paso y por qué (solo identificadores)",
+        "Filas .c que tomamos como match en cada paso y por qué (solo identificadores)",
         len(matches.columns) or 1,
     )
     table(

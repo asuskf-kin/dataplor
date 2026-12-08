@@ -40,11 +40,12 @@ class FakeClientValidation:
         fecha: str,
         run_id: str,
         territory: str | None = None,
+        alcance: str = "",
     ) -> ClientValidationResult:
-        self.calls.append((src, country, bottler, canal, fecha, territory or ""))
+        self.calls.append((src, country, bottler, canal, fecha, territory or "", alcance))
         if self.error:
             raise self.error
-        prefix = f"bronze/ko/{country}/{bottler.lower()}/clients/{fecha}"
+        prefix = f"silver/ko/{country}/{bottler.lower()}/clients/{alcance}/{fecha}"
         name = "clientes_todos_validos"
         return ClientValidationResult(
             csv=f"data/{prefix}/{name}.csv",
@@ -100,7 +101,7 @@ def test_client_validation_is_asked_before_the_first_datamatch_step() -> None:
     assert view["interrupt"]["defaults"]["canal"] == "todos"
 
 
-def test_validated_base_goes_to_bronze_and_feeds_datamatch() -> None:
+def test_validated_base_goes_to_silver_and_feeds_datamatch() -> None:
     validator, storage = FakeClientValidation(), FakeStorage()
     app, _, _ = _to_client_question(validator, storage)
 
@@ -111,12 +112,13 @@ def test_validated_base_goes_to_bronze_and_feeds_datamatch() -> None:
     )
     assert _kind(view) == "confirm_layer_upload"
     pending = view["interrupt"]
-    assert pending["layer"] == "bronze"
     prefix = pending["defaults"]["blob_prefix"]
-    assert prefix.startswith("bronze/ko/mx/") and "/clients/" in prefix
+    assert prefix.startswith("silver/ko/mx/") and "/clients/" in prefix
+    assert pending["layer"] == "silver"
     assert any(f.endswith("_qa.html") for f in pending["files"])
     assert validator.calls[0][0] == CLIENTS_FILE and validator.calls[0][3] == "tradicional"
     assert validator.calls[0][5] == TERRITORY
+    assert validator.calls[0][6] == "coyoacan_nocturnos"
 
     view = cli_resume(app, "t1", {"approved": True})
     assert _kind(view) == "front_datamatch", view

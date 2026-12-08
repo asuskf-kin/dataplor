@@ -26,13 +26,27 @@ from cleaning_agent.application.graph.nodes import (
     franchises_removed,
     layer_dir,
     record_stage,
+    report_formats,
     upstream_of,
 )
 from cleaning_agent.application.graph.progress import STEP_ORDER
 from cleaning_agent.application.graph.state import CleaningState
 from cleaning_agent.application.graph.warehouse_nodes import (
     check_remote,
+    own_silver,
     with_dwh_container,
+)
+from cleaning_agent.domain.datamatch_policy import (
+    NO_DATAMATCH_ALERT,
+    SKIP_ANSWER,
+    UNCONFIRMED_SKIP,
+    developer_alerts,
+    skip_request,
+)
+from cleaning_agent.domain.datamatch_steps import (
+    ENRICHMENT,
+    ENTITY_RESOLUTION,
+    ITERATION,
 )
 from cleaning_agent.domain.lineage import (
     DECISIONS_FILE,
@@ -56,13 +70,46 @@ def _bottler(state: CleaningState) -> str:
     return bottler_folder(state.get("bottler", ""))
 
 
+# The three ways to run the Front's Datamatch (user, 2026-12-03): every .c row keeps
+# its best .o, so the side Dataplor is on decides what "no match" means
+MODE_CHOICES = {
+    ENTITY_RESOLUTION: (
+        "Por defecto. .c (client) = Dataplor (limpio de silver), .o (options) = "
+        "clientes del bottler. Un punto de Dataplor sin match es un punto de venta nuevo: "
+        "prospectos = id.c sin match, con el umbral del Front (laxo a propósito)."
+    ),
+    ITERATION: (
+        "Prospección por iteración de match. .c = clientes del bottler, .o = Dataplor. Los "
+        "clientes con match salen de la base paso a paso (umbral alto) y los puntos Dataplor "
+        "que nadie tomó es la lista de prospectos. Nota: con Dataplor en .c el Datamatch ya "
+        "resuelve esto en un paso."
+    ),
+    ENRICHMENT: (
+        "Enriquecimiento. .c = clientes del bottler, .o = Dataplor, umbral alto y pasos "
+        "repetidos; se entregan los clientes con su match en Dataplor (no prospectos). "
+        "Pendiente hasta que alguien lo necesite."
+    ),
+}
+ENRICHMENT_PENDING = (
+    "El modo enriquecimiento queda pendiente hasta que alguien lo necesite (no tiene "
+    "ruta de entrega en el DWH). Elige entity_resolution o iteracion."
+)
+
+
 def make_front_datamatch(deps: Dependencies) -> NodeFn:
     def front_datamatch(state: CleaningState) -> Update:
-        """HITL 6. Done when the Datamatch output from the Front and the client base exist,
-        or the person chose to skip Datamatch ({"skip": true})."""
+        """HITL 6. Done when the Datamatch output from the Front and the client base exist.
+
+        Datamatch is mandatory (user, 2026-12-02). Skipping it before any step is an
+        exception that needs ``{"skip": true, "confirm_no_prospection": true}``; after one
+        or more steps, ``{"skip": true}`` just means "done"."""
         fields = DatamatchInputs.model_fields
+        has_steps = bool(state.get("datamatch_history"))
         defaults = {
+            "modo": ENTITY_RESOLUTION,
             "datamatch_file": "",
+            # Entity resolution: Dataplor in .c is the silver CSV the Front read
+            "dataplor_file": state.get("silver_file") or "",
             "client_name": _bottler(state),
             # datamatch_defaults also holds the QA thresholds: keep only this form's fields
             **{k: v for k, v in deps.datamatch_defaults.items() if k in fields},
@@ -72,23 +119,48 @@ def make_front_datamatch(deps: Dependencies) -> NodeFn:
             {
                 "kind": "front_datamatch",
                 "question": (
-                    "Sube el CSV limpio al Front, corre Datamatch y descarga su resultado. "
-                    "Luego indica dónde quedó el archivo. Si no vas a hacer Datamatch, "
-                    "responde skip_answer."
+                    "Datamatch es obligatorio: separa los puntos que el bottler ya tiene "
+                    "como clientes (match) de los prospectos (no match). En el Front, corre "
+                    "Datamatch con el CSV limpio de silver y la base de clientes de silver "
+                    "(el Datamatch lee de silver y no acepta parquet). Luego indica dónde "
+                    "quedó el resultado, el JSON del paso y el modo: quién está en .c "
+                    "(client) y quién en .o (options)."
+                    if not has_steps
+                    else "Corre el siguiente paso de Datamatch en el Front e indica dónde "
+                    'quedó el resultado, o responde {"skip": true} si ya terminaste.'
                 ),
+                # Who is on each side is asked, never assumed (user, 2026-12-03)
+                "modos": MODE_CHOICES,
                 "front_url": deps.front_url,
-                "file_to_upload": state.get("output_path"),
+                # Azure address: the Front reads the DWH, not this machine
+                "file_to_upload": state.get("silver_file") or state.get("output_path"),
                 "default_container": deps.dwh_container,
                 "defaults": defaults,
                 "schema": DatamatchInputs.model_json_schema(),
-                "skip_answer": {"skip": True},
+                # The old exception stays answerable, but labelled as what it costs
+                **(
+                    {
+                        "excepcion_sin_datamatch": {
+                            "aviso": NO_DATAMATCH_ALERT,
+                            "respuesta": SKIP_ANSWER,
+                        }
+                    }
+                    if not has_steps
+                    else {"done_answer": {"skip": True}}
+                ),
                 "errors": state.get("errors", []),
             }
         )
-        # Datamatch is optional (user, 2026-11-11): without it priorización runs on the
-        # cleaned CSV, which still holds the bottler's known clients
-        if isinstance(answer, dict) and answer.get("skip") is True:
-            _logger(state).warning("Datamatch skipped by the person")
+        request = skip_request(answer)
+        if request != "none" and has_steps:
+            return {"datamatch_skipped": True, **_ok()}  # "done": prospects exist
+        if request == "unconfirmed":
+            # Not a failed attempt (it would cancel the run): only confirm or run Datamatch
+            return {"errors": [UNCONFIRMED_SKIP]}
+        if request == "confirmed":
+            # Exception (Bolivia/Embol, 2026-11-11): output keeps the bottler's clients.
+            # Not in "warnings": those reach the gold sidecars, which the client gets
+            _logger(state).warning(NO_DATAMATCH_ALERT)
             return {"datamatch_skipped": True, **_ok()}
         if isinstance(answer, dict):
             answer = {**defaults, **answer, "country": state.get("country", "")}
@@ -98,11 +170,23 @@ def make_front_datamatch(deps: Dependencies) -> NodeFn:
                 **_retry(state, parsed),
                 "datamatch": answer if isinstance(answer, dict) else None,
             }
+        if parsed.modo == ENRICHMENT:
+            # Available as a choice (user, 2026-12-03), but its gold path is not in the
+            # DWH table yet: never invent one, ask for it first
+            return {
+                **_retry(state, [ENRICHMENT_PENDING]),
+                "datamatch": parsed.model_dump(),
+            }
+        if parsed.modo != ENTITY_RESOLUTION:
+            parsed = parsed.model_copy(update={"dataplor_file": ""})
         # Local file or blob; DWH paths without a container go to prospecting-data
         parsed = parsed.model_copy(
             update={
                 "datamatch_file": with_dwh_container(deps, parsed.datamatch_file),
                 "clients_file": with_dwh_container(deps, parsed.clients_file),
+                "dataplor_file": with_dwh_container(deps, parsed.dataplor_file)
+                if parsed.dataplor_file
+                else "",
                 "step_json": with_dwh_container(deps, parsed.step_json)
                 if parsed.step_json
                 else "",
@@ -113,6 +197,10 @@ def make_front_datamatch(deps: Dependencies) -> NodeFn:
         ) + check_remote(deps, "clients_file", parsed.clients_file)
         if parsed.step_json:
             missing += check_remote(deps, "step_json", parsed.step_json)
+        # The run's own silver CSV is in its local mirror (fetch uses it); any other
+        # Dataplor file must exist in Azure
+        if parsed.dataplor_file and not own_silver(state, parsed.dataplor_file):
+            missing += check_remote(deps, "dataplor_file", parsed.dataplor_file)
         if missing:
             return {**_retry(state, missing), "datamatch": parsed.model_dump()}
         return {"datamatch": parsed.model_dump(), **_ok()}
@@ -250,8 +338,8 @@ def make_confirm_upload(deps: Dependencies) -> NodeFn:
                 state,
                 [
                     (
-                        "Azure is not configured: set AZURE_STORAGE_ACCOUNT_URL (or "
-                        "AZURE_STORAGE_CONNECTION_STRING) and answer again"
+                        "Azure is not configured: set AZURE_STORAGE_ACCOUNT_URL, run "
+                        "`az login` and answer again"
                     )
                 ],
             )
@@ -304,6 +392,7 @@ def make_executive_report(deps: Dependencies) -> NodeFn:
                 layer_dir(deps, state, Layer.SILVER),
                 layer_dir(deps, state, Layer.SILVER),
                 upstream=upstream_of(state),
+                formats=report_formats(state),
                 remove_franchises=franchises_removed(state),
             )
         except DELIVERY_ERRORS + (KeyError,) as exc:
@@ -373,6 +462,10 @@ def make_build_lineage(deps: Dependencies) -> NodeFn:
             list(state.get("warnings", [])),
             deps.lineage.read_decisions(run_dir / DECISIONS_FILE),
         )
+        alerts = developer_alerts(state)
+        if alerts:
+            # Run-level record for the team (local runs folder), never a client file
+            document = {"alertas_desarrollador": alerts, **document}
         if state.get("registro_prospeccion"):
             # The final metadata answers the team's prospection log (user, 2026-11-23)
             document = {"vtm": state["registro_prospeccion"], **document}
