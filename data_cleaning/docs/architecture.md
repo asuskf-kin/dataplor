@@ -14,8 +14,8 @@ cleaning_agent/
     franchises.py        franchise marks
     datamatch_steps.py   Datamatch loop: matched rows, reduced base, prospects QA
     priorizacion.py      priorización names, geo-layer prefix, QA
-    gold_package.py      priority 1-6, poi_ref (1..N, KO/BOTTLER key), KO/BOTTLER columns (KO without
-                         dataplor_id; region only when known), opportunity tables, deck figures,
+    gold_package.py      priority 1-6, priority order, KO/BOTTLER columns (standard headers, dataplor_id
+                         key; region only when known), opportunity tables, deck figures,
                          swapped-coordinates rule, canonical province names
     lineage.py           stage records
     dwh_paths.py         local path -> DWH address in every metadata file (domain/dwh_paths.py: mirror rule)
@@ -62,7 +62,7 @@ Graph state holds JSON values only (SQLite checkpointer): store `model_dump()`, 
 
 ## Deck template
 
-The .pptx template is the approved Golfo deck with the client removed. To rebuild it from a newer approved
+The .pptx template is the standardized deck (approved delivery deck) with the client removed. To rebuild it from a newer approved
 deck (keeps shape ids, so the renderer keeps working):
 
 ```bash

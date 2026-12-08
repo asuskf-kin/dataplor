@@ -228,8 +228,10 @@ data_cleaning/uv.lock
 *.pdf
 *.zip
 
-# cleaning_agent: LangGraph checkpoints and per-run intermediate steps
-data_cleaning/data/checkpoints.sqlite*
-data_cleaning/data/runs/
+# cleaning_agent: the local DWH mirror, checkpoints and per-run files hold client data (org policy:
+# data volumes are git-ignored); the agent creates the folder on its first run
+data_cleaning/data/
+# Map templates the gold package needs at runtime (the *.html rule above would drop them)
+!data_cleaning/cleaning_agent/adapters/assets/*.html
 *.json
 *.xlsx#

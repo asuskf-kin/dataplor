@@ -2,13 +2,13 @@
 
     upload_priorizacion -> stage_gold_package -> confirm_gold_package* -> upload -> lineage
 
-Modelled on the approved Golfo package: KO / BOTTLER results, opportunity Excel,
+Standardized format (approved delivery package): KO / BOTTLER results, opportunity Excel,
 offline maps and the results deck, in the gold folder of the prospects
 (user, 2026-11-11). Everything is built in the local mirror first, passes a QA, ships
 with its metadata + QA page and is uploaded only after the person approves.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -22,6 +22,8 @@ from cleaning_agent.application.graph.nodes import (
     record_stage,
 )
 from cleaning_agent.application.graph.state import CleaningState
+from cleaning_agent.domain.datamatch_policy import developer_alerts
+from cleaning_agent.domain.datamatch_steps import ITERATION, dataplor_in_c, step_count
 from cleaning_agent.domain.gold_package import package_qa, period_label
 from cleaning_agent.domain.lineage import StageRecord, now_iso
 from cleaning_agent.domain.models import (
@@ -32,7 +34,11 @@ from cleaning_agent.domain.models import (
     blob_location,
 )
 from cleaning_agent.domain.priorizacion import country_name
-from cleaning_agent.domain.registry import date_in_path, prospection_registry
+from cleaning_agent.domain.registry import (
+    TO_COMPLETE,
+    date_in_path,
+    prospection_registry,
+)
 from cleaning_agent.domain.warehouse import Layer, layer_prefix
 
 GOLD_ERRORS = (ValueError, OSError, RuntimeError, KeyError)
@@ -54,12 +60,19 @@ def gold_request(
     history = [dict(h) for h in state.get("datamatch_history") or []]
     if history:
         # The state holds JSON values: counts come back as plain ints written by the loop
-        matched = sum(int(str(h.get("clientes_con_match", 0))) for h in history)
         clients_file = str(history[0]["clients_file"])
-        clients_total = int(str(history[0]["clientes_inicio"]))
+        if dataplor_in_c(str(history[0].get("modo") or ITERATION)):
+            # Clients in .o: the steps count Dataplor points, not clients; a client may be
+            # the match of several points, so count each one once
+            matched = int(str(history[-1].get("clientes_con_match_acumulado", 0)))
+            clients_total = deps.staging.count_rows(clients_file)
+        else:
+            matched = sum(step_count(h, "con_match") for h in history)
+            clients_total = step_count(history[0], "inicio")
     else:
-        # Datamatch skipped (user, 2026-11-18): the client base of the pre-filter gives
-        # the nearest client; nothing was matched, so known clients stay in the results
+        # Exception without Datamatch (2026-11-18; Datamatch is mandatory, 2026-12-02):
+        # the pre-filter's client base gives the nearest client; nothing was matched, so
+        # known clients stay in the results
         clients_file = prefilter_clients(state)
         if not clients_file:
             raise ValueError(
@@ -90,21 +103,41 @@ def gold_request(
         run_name=state["run_id"],
         contacts=list(deps.gold_contacts),
         client_columns=ClientColumns(**deps.gold_client_columns),
+        # Standardized delivery names, local only (git-ignored run folder, never uploaded)
+        local_copy_dir=deps.runs_dir / state["run_id"] / "entrega",
     )
 
 
 def _dataplor_clean(state: CleaningState) -> str:
-    """The cleaned Dataplor published in silver (``…_sin_franquicias.csv`` if any)."""
+    """The cleaned Dataplor published in silver (``…_sin_franquicias.csv`` if any).
+
+    ``silver_file`` (2026-12-03) is the CSV the Front's Datamatch read; before it, the
+    last silver output of the lineage could be a Datamatch report (qa_process)."""
+    silver = str(state.get("silver_file") or "")
+    if silver:
+        return silver
     outputs = [
         StageRecord.model_validate(r).outputs for r in state.get("lineage") or []
     ]
     paths = [o.path for group in outputs for o in group]
-    in_silver = [p for p in paths if "silver" in p.replace("\\", "/").split("/")]
+    in_silver = [
+        p
+        for p in paths
+        if "silver" in p.replace("\\", "/").split("/") and p.endswith(".csv")
+        and "data_match_process" not in p.replace("\\", "/").split("/")
+    ]
     clean = [p for p in in_silver if p.endswith("_sin_franquicias.csv")]
     # With "solo marcar" there is no _sin_franquicias file: the channel CSV is the
     # cleaned Dataplor, not whatever silver file (PDF, Excel) was recorded last
     csvs = [p for p in in_silver if p.endswith(".csv")]
     return (clean or csvs or in_silver or [str(state.get("output_path") or "")])[-1]
+
+
+def _dwh_or_unknown(path: str, containers: Sequence[str]) -> str:
+    """A DWH address, or the registry's unknown marker for a file that only exists here
+    (``data/runs/...`` would also parse as container ``data``)."""
+    location = blob_location(path)
+    return path if location is not None and location[0] in containers else TO_COMPLETE
 
 
 def registry_for(
@@ -131,7 +164,12 @@ def registry_for(
         responsible=deps.registry_responsible,
         client_channel=str(validation.get("canal") or ""),
         dataplor_clean=_dataplor_clean(state),
-        datamatch=[str(h.get("datamatch_file", "")) for h in history],
+        datamatch=[
+            _dwh_or_unknown(
+                str(h.get("datamatch_file", "")), (deps.dwh_container, deps.front_container)
+            )
+            for h in history
+        ],
         dataplor_used=str((state.get("intake") or {}).get("dataplor_raw", "")),
         raw_clients=raw_clients,
         azure_results=f"{deps.dwh_container}/{prefix}",
@@ -178,18 +216,14 @@ def write_package_sidecars(
         ]
         if result.client_coordinates_swapped
         else []
-    ) + (
-        [
-            (
-                "Sin Datamatch: los resultados incluyen puntos que el bottler ya tiene "
-                "como clientes; el cliente más cercano sale de la base del pre-filtro."
-            )
-        ]
-        if not state.get("datamatch_history")
-        else []
     )
     if alerts:
         _logger(state).warning(alerts[0])
+    # A run without Datamatch is flagged to the team (log, status, upload question,
+    # lineage) but never inside the package: these files and their sidecars go to the
+    # client (user, 2026-12-02: no unnecessary alerts on client deliverables)
+    for alert in developer_alerts(state):
+        _logger(state).warning(alert)
     registry = registry_for(deps, state, today, prefix, result.figures, alerts)
     groups = (
         ("", result.root),
@@ -253,6 +287,7 @@ def make_stage_gold_package(deps: Dependencies) -> NodeFn:
             state.get("bottler", ""),
             today,
             deps.prospects_template,
+            alcance=str(state.get("alcance") or ""),
         )
         out_dir = deps.mirror_root / prefix
         started = now_iso()

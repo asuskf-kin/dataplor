@@ -1,11 +1,11 @@
-"""Gold delivery package of a prospecting run (modelled on the approved Golfo package).
+"""Gold delivery package of a prospecting run (standardized format).
 
 One package per bottler and period, in the gold folder of the prospects:
 
-- KO version: anonymous (no name, coordinates, Dataplor id or client data), hexagons
-  instead; rows are referenced by ``poi_ref``;
-- BOTTLER version: every column plus the nearest current client, with the same
-  ``poi_ref`` so both versions can be crossed (as in the approved Golfo package);
+- KO version: no name, coordinates or client data; rows are referenced by
+  ``dataplor_id``, as in the standardized format;
+- BOTTLER version: every column plus the nearest current client, same ``dataplor_id``
+  so both versions can be crossed;
 - opportunity Excel, one map per audience and the results deck.
 
 Pure rules only: priority classes, column contracts and the figures of the Excel and
@@ -26,10 +26,11 @@ EXISTENCE = ("high", "moderate", "low")
 HIGH_MODERATE = ("high", "moderate")
 OTHERS = "Otros"
 
-# KO: what Coca-Cola sees. No name, address, coordinates, Dataplor id (it leads back
-# to the place) or client data; poi_ref is the shared key with the BOTTLER version.
+# KO: what Coca-Cola sees, in the standardized format. No name, address,
+# coordinates or client data; dataplor_id is the shared key with the BOTTLER version
+# (user, 2026-12-03, replacing poi_ref of 2026-11-17; DECISIONS).
 KO_COLUMNS = (
-    "poi_ref",
+    "dataplor_id",
     "prioridad",
     "prioridad_orden",
     "area",
@@ -54,7 +55,7 @@ HEX_RESOLUTIONS = (7, 8, 9)
 # GeoJSON names its regions, otherwise the column is not written
 REGION = "region"
 # Never in the KO version
-KO_FORBIDDEN = ("name", "latitude", "longitude", "address", "dataplor_id")
+KO_FORBIDDEN = ("name", "latitude", "longitude", "address")
 MONTHS = (
     "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
     "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre",
@@ -183,7 +184,7 @@ def package_qa(
             "detail": f"KO {ko_rows:,} · BOTTLER {bottler_rows:,} · priorización {scored_rows:,}",
         },
         {
-            "check": "La versión KO no trae nombres, coordenadas, dataplor_id ni datos de clientes",
+            "check": "La versión KO no trae nombres, coordenadas ni datos de clientes",
             "ok": not leaked,
             "detail": "ninguna" if not leaked else ", ".join(leaked),
         },
@@ -236,16 +237,13 @@ def with_priority(prospects: pl.DataFrame) -> pl.DataFrame:
     )
 
 
-def with_poi_ref(prospects: pl.DataFrame) -> pl.DataFrame:
-    """Rows in priority order (class, then score, then id) numbered 1..N as poi_ref."""
+def in_priority_order(prospects: pl.DataFrame) -> pl.DataFrame:
+    """Rows in priority order: class, then score (highest first), then id (standard order)."""
     score = pl.col("weighted_combined_score").cast(pl.Float64, strict=False)
-    ordered = prospects.sort(
+    return prospects.sort(
         [pl.col("prioridad_orden"), score, pl.col("dataplor_id")],
         descending=[False, True, False],
         nulls_last=True,
-    )
-    return ordered.with_columns(
-        pl.int_range(1, ordered.height + 1, dtype=pl.Int64).alias("poi_ref")
     )
 
 
@@ -260,9 +258,9 @@ def ko_columns(has_region: bool) -> list[str]:
 def bottler_columns(
     scored: list[str], ref_columns: list[str], has_region: bool = False
 ) -> list[str]:
-    """BOTTLER order (Golfo): poi_ref, id, priority, scored columns, nearest client,
-    area, region, hexes."""
-    head = ["poi_ref", "dataplor_id", "prioridad", "prioridad_orden"]
+    """BOTTLER order (standard): id, priority, scored columns, nearest client, area,
+    region, hexes."""
+    head = ["dataplor_id", "prioridad", "prioridad_orden"]
     tail = [
         *ref_columns,
         "dist_ref_m",
@@ -281,7 +279,7 @@ def _share(part: int, whole: int) -> float:
 def opportunity_summary(
     prospects: pl.DataFrame, clients_total: int
 ) -> list[dict[str, Any]]:
-    """Resumen ejecutivo: universe = prospects + current clients (Golfo definition)."""
+    """Resumen ejecutivo: universe = prospects + current clients (standard definition)."""
     total = prospects.height
     inside = prospects.filter(pl.col("area") == INSIDE).height
     universe = total + clients_total

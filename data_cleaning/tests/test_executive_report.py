@@ -447,3 +447,12 @@ def test_lodging_rentals_close_the_funnel_as_step_11(paths: dict[str, Path]) -> 
     assert s["final_rows"] == 8 and s["reconciliation_gap"] == 0
     html = next(f for f in result.files if f.suffix == ".html").read_text("utf-8")
     assert "Alojamiento tipo Airbnb (red de seguridad tras el Datamatch)" in html
+
+
+def test_only_the_chosen_formats_are_written(paths: dict[str, Path]) -> None:
+    result = _run(paths, formats=("html",))
+
+    suffixes = {f.suffix for f in result.files}
+    assert ".html" in suffixes
+    assert ".pdf" not in suffixes and ".xlsx" not in suffixes
+    assert not list(paths["out"].glob("*.pdf")) and not list(paths["out"].glob("*.xlsx"))

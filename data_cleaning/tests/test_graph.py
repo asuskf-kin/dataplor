@@ -51,6 +51,7 @@ def test_flow_starts_with_country_bottler_channel_premise_and_raw():
         "bottler",
         "channel",
         "premise",
+        "alcance",
         "dataplor_raw",
     ]
     assert fields[0]["options"] == ["mx", "pe"]
@@ -383,3 +384,17 @@ def test_progress_markdown_lists_the_flow():
     text = progress_markdown("t1", view["status"], view["steps"])
 
     assert "Datos de la corrida" in text and "⏸️" in text and "⬜" in text
+    assert "⚠️" not in text
+
+
+def test_progress_markdown_puts_developer_alerts_before_the_steps():
+    from cleaning_agent.application.graph.progress import progress_markdown
+    from cleaning_agent.domain.datamatch_policy import NO_DATAMATCH_ALERT
+
+    deps, *_ = make_deps()
+    view = begin(_app(deps), "t1", "geojson")
+
+    text = progress_markdown("t1", view["status"], view["steps"], [NO_DATAMATCH_ALERT])
+
+    assert NO_DATAMATCH_ALERT in text
+    assert text.index(NO_DATAMATCH_ALERT) < text.index("| | Paso |")

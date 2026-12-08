@@ -34,6 +34,7 @@ from cleaning_agent.application.graph.warehouse_nodes import (
     cleaned_dataplor,
     loop_match_files,
 )
+from cleaning_agent.domain.datamatch_steps import ITERATION, dataplor_in_c
 from cleaning_agent.domain.lineage import ArtifactRef, now_iso
 from cleaning_agent.domain.models import (
     FalseNegativesDecision,
@@ -67,6 +68,7 @@ def qa_base(deps: Dependencies, state: CleaningState) -> str:
         state.get("bottler", ""),
         str(state.get("qa_process_date", "")),
         deps.qa_process_template,
+        alcance=str(state.get("alcance") or ""),
     )
 
 
@@ -81,7 +83,13 @@ def _front_columns(deps: Dependencies, state: CleaningState) -> tuple[dict[str, 
     if not path.is_file():
         return client, dataplor
     params: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
-    for target, section in ((client, "client"), (dataplor, "options")):
+    # The JSON's "client" section is .c: Dataplor in entity resolution (2026-12-03)
+    dataplor_section, clients_section = (
+        ("client", "options")
+        if dataplor_in_c(str(history[0].get("modo") or ITERATION))
+        else ("options", "client")
+    )
+    for target, section in ((client, clients_section), (dataplor, dataplor_section)):
         columns = (params.get(section) or {}).get("columns") or {}
         target.update({k: str(v) for k, v in columns.items() if k in target and v})
     return client, dataplor

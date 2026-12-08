@@ -38,7 +38,7 @@
   (scipy, matplotlib, jinja2). Each run writes its own config and outputs under `data/runs/<thread>/datamatch_qa/`.
   `review_sample_*.csv` (labelling sample) is not a deliverable and is not uploaded.
 - **Azure upload always needs explicit approval** (outward-facing). Credentials only from environment variables;
-  Azure AD (`AZURE_STORAGE_ACCOUNT_URL` + DefaultAzureCredential) preferred over a connection string.
+  Azure AD only (`AZURE_STORAGE_ACCOUNT_URL` + DefaultAzureCredential, `az login`); no secret is stored.
   SDK retry policy + timeouts + a circuit breaker (org policy). Blobs are overwritten, so re-running is safe.
 - **Not reused:** the `azure_utils.py` helpers in `enterprise-coca-sniper-data` embed a storage account key in code
   (reported to the user as an incident to rotate).
@@ -77,6 +77,8 @@
   direcciones ni coordenadas, y del JSON se omite la persona a cargo.
 - En el resultado del Front, `.c` es la base de clientes (POS) y `.o` es Dataplor. El config del
   QA_datamatch asume lo contrario (`id.c -> dataplor_id`): revisar antes del QA final.
+  **Corregido el 2026-12-03** (ver "Datamatch: quién va en .c y quién en .o"): el proceso original pone el
+  censo en `.c`, como QA_datamatch; esta orientación pasó a ser el modo `iteracion`.
 
 ## 2026-11-11 · Prospectos en gold
 
@@ -135,9 +137,13 @@
   bajan al espejo local, pasan QA (filas paso 1 <= prospectos, paso 2 = paso 1, 7 columnas
   geográficas) y se suben su `_metadata.json` + `_qa.html` con OK (los CSV se verifican por MD5).
 
-## 2026-11-11 · Datamatch opcional
+## 2026-11-11 · Excepción: corrida sin Datamatch (antes "Datamatch opcional")
 
-- Qué: en `front_datamatch`, `{"skip": true}` salta Datamatch. Sin pasos hechos va directo a
+> Reemplazado en su fraseo por **2026-12-02 · Datamatch es obligatorio**: Datamatch no es opcional; esto es
+> una excepción que ya no es prospección.
+
+- Qué: en `front_datamatch`, `{"skip": true}` salta Datamatch (desde 2026-12-02 pide además
+  `"confirm_no_prospection": true`). Sin pasos hechos va directo a
   `ask_priorizacion` con el CSV limpio de silver (el del reporte ejecutivo, sin franquicias) como entrada,
   y después de subir la priorización termina en `build_lineage`. Con pasos hechos, equivale a "ya estamos".
 - Por qué: la persona pidió priorizar Bolivia/Embol sin esperar el Datamatch del Front.
@@ -440,7 +446,204 @@
   BOTTLER, Excel, mapas, deck) se arma con esa base de clientes: cliente más cercano y área de 300 m;
   `matched = 0` y `clientes_total` = filas de la base. Sin base de clientes, la corrida termina en el linaje.
 - Por qué: la persona pidió terminar Bolivia/Embol con mapas y CSV sin hacer Datamatch.
-- Costo: los resultados incluyen puntos que ya son clientes del bottler; el metadata del paquete lo marca
-  en `alertas`.
+- Costo: los resultados incluyen puntos que ya son clientes del bottler. ~~El metadata del paquete lo marca
+  en `alertas`~~: desde 2026-12-02 el aviso ya no va en el paquete (entregable al cliente), solo en lo que ve
+  el equipo.
 - Las columnas de la base de clientes se buscan sin distinguir mayúsculas: Embol manda `POS_ID`,
   `POS_LATITUDE`…, la config las nombra en minúsculas.
+
+## 2026-12-03 · Formatos del reporte ejecutivo a elegir en el plan
+
+- Qué: `confirm_plan` pregunta `report_formats`: `html_excel` (por defecto), `html` o `todos` (HTML + Excel + PDF).
+  Vale para toda la corrida, también al regenerar el reporte con el Datamatch. El HTML siempre se escribe (es la
+  página de revisión); sin Excel no hay copia del reporte en gold (`stage_gold` se salta). Corridas planeadas antes
+  de esta opción siguen con los tres.
+- Por qué (usuario, 2026-12-03): "es redundante escribir tanto reporte, html, pdf y excel [...] hagamos opcional la
+  salida, ya sea html + excel, solo html o los tres". Se discutió que no cuesta tokens (lo genera Python) pero sí
+  archivos en Azure y revisión; el PDF es el único sin dependencias. "Sin reporte" se descartó: "si se pierde el
+  embudo entonces quita la opción de ninguno".
+
+## 2026-12-03 · Bronze para el Front: un solo formato, CSV recomendado
+
+- Qué pasó: en Femsa MX Coyoacán (hilo `dataplor-20261202-142553-31e6`) el paso de limpieza Dataplor del Front
+  falló con el parquet de bronze: `TypeError: unhashable type: 'list'` en `filter_rows_general_store`
+  (`dataplor_rawdata['name'].apply(clean_and_tokenize)`): dentro del Front `name` queda como categórico. Con el
+  mismo dato en CSV (UTF-8 sin BOM) funcionó. En nuestro parquet `name` es texto plano: es un bug del Front (arreglo
+  sugerido a quien lo mantiene: `name.astype(str)` antes de `clean_and_tokenize`).
+- Qué: `confirm_bronze` pregunta en qué formato subir (`format`: `csv` | `parquet`) y sube **solo ese**, con sus
+  sidecars; `front_dataplor` entrega ese archivo. Se recomienda CSV; parquet solo si el CSV estimado (~5 × el
+  parquet, medido en esta corrida: 8.7 MB vs 1.7 MB) supera `dataplor_raw.bronze_parquet_above_csv_mb` (1024 MB).
+  El CSV se escribe solo si se elige y se comprueba que tenga las mismas filas.
+- Por qué (usuario, 2026-12-03): "no quiero que se suba siempre el csv, prefiero que pregunte al usuario en que
+  formato quiere que se suba, recomendando siempre que sea en csv. Si es un archivo muy pesado entonces recomendar el
+  parquet. Esto porque no quiero estar cargando doble archivo en cada ejecución, pero tampoco quiero quitar la opción
+  de subir archivos muy grandes en parquet".
+
+## 2026-12-02 · Datamatch es obligatorio
+
+- Qué: Datamatch deja de presentarse como opcional en docs, skill, preguntas y comentarios. Prospección (solución
+  de Kin Analytics) entrega los puntos que el bottler todavía no tiene: el censo Dataplor cruzado con la maestra de
+  clientes del canal de la corrida (una especie de left join con flag match / no match), y solo los no match se
+  priorizan por existencia. Sin Datamatch no es prospección.
+- La excepción de 2026-11-11 se conserva para no estorbar el flujo de otra persona, pero:
+  - un `{"skip": true}` antes de cualquier paso solo devuelve el aviso y vuelve a preguntar (no cuenta como
+    intento fallido); hay que confirmar con `{"skip": true, "confirm_no_prospection": true}`;
+  - desde ahí el aviso `NO_DATAMATCH_ALERT` (`domain/datamatch_policy.py`) sale en el log, `status`
+    (`alertas_desarrollador`), arriba de `PROGRESS.md`, en cada pregunta de subida, en los sidecars de priorización
+    (`alertas`, `POR VERIFICAR`) y en el linaje de la corrida;
+  - **nunca** en un entregable al cliente: el paquete gold (Excel, deck, mapas, CSV KO / BOTTLER) y sus sidecars,
+    `vtm` incluido, no lo llevan. Por eso tampoco va en `warnings`, que llega a los comentarios del `vtm`.
+  - Tras uno o más pasos, `{"skip": true}` sigue siendo "ya estamos", sin confirmación ni aviso.
+- Por qué (usuario, 2026-12-02): "El data match no es opcional. Hacerlo sin data match va a ser permitido, ya que no
+  vamos a estorbar el flujo que pueda tener otra persona usando este repositorio [...] las alertas tienen que
+  dispararse en todos lados posibles." y "ningún entregable a cliente tenga este aviso [...] pero sí necesito que el
+  desarrollador lo vea."
+
+## 2026-12-03 · Silver: CSV para el Datamatch y la base de clientes lista en silver
+
+- Qué: `stage_silver` sube un solo archivo de datos, `pdv_<canal>_<premise>_<pais>_<bottler>_<fecha>.csv` en UTF-8
+  sin BOM (el parquet solo es la fuente temporal del escritor en streaming y no se sube). `front_datamatch` muestra
+  como `file_to_upload` la dirección de ese CSV en Azure (`silver_file`), no la ruta local.
+- La base de clientes validada (paso 1 bottler, `clean-clients`) queda en `silver/ko/{pais}/{bottler}/clients/{fecha}`
+  (`clients_bottler.output_template`), y su confirmación/subida es de la capa silver. La maestra cruda sigue en bronze.
+- Por qué (usuario, 2026-12-03): "todo algoritmo que escribe en gold debe leer todo de silver, es decir la base de
+  clientes debía subirse a silver" y "el datamatch ni siquiera acepta parquet [...] agrega también la regla de que se
+  suba en csv". El Front tiene dos pasos: Dataplor cleaning (franquicias, custom cats; su resultado es la entrada de
+  los módulos) y Datamatch, que lee de silver y escribe el resultado que nos pasan.
+- Corrida Femsa Coyoacán (`dataplor-20261202-142553-31e6`): ya estaba en silver con parquet; se subieron a mano el
+  CSV de silver y una copia de la base de clientes en silver, con sus sidecars.
+
+## 2026-12-03 · Nombres explícitos: alcance en todas las rutas de la corrida
+
+- Qué: la corrida pregunta `alcance` en el intake (zona y segmento en snake_case, p. ej. `coyoacan_nocturnos`;
+  `domain/warehouse.py::scope_folder` quita acentos y rechaza una sola palabra o valores vagos como `todos`,
+  `clientes`, `all`). Va como carpeta antes de la fecha en `dwh.path_template` (Dataplor bronze/silver/gold),
+  `datamatch.qa_process_template`, `datamatch.prospects_template` (prospectos y paquete gold) y
+  `clients_bottler.output_template`; la base validada se llama `clientes_{bottler}_{pais}_{alcance}_{canal}_{fecha}`
+  y su metadata trae `alcance`. `clean-clients` exige `--alcance`.
+- Corridas anteriores (sin `alcance` en el estado) conservan sus carpetas: el segmento se omite.
+- Fuera de alcance por ahora: la salida de priorización (`providers/dataplor_on_premise_priority_...`) y la copia de
+  bronze junto al raw en `dataplorraw`.
+- Por qué (usuario, 2026-12-03): "tener solo la fecha puede llevar a que otro compañero piense que son todos los
+  clientes de femsa, vamos a poner otra regla para poner nombres más explícitos". Eligió aplicarlo a clientes y
+  Dataplor. Sigue la convención que ya había en silver (`clients/oxxo_estandar_all/20261124/`).
+
+## 2026-12-03 · Datamatch: quién va en .c y quién en .o (modo de la corrida)
+
+- Qué: el Datamatch del Front es un left join ponderado: cada fila de `.c` (client) se queda con su mejor `.o`
+  (options), y un `.o` puede repetirse. Quién va en cada lado ya no se asume: `front_datamatch` pregunta el `modo`
+  (`domain/datamatch_steps.py`; `MODE_CHOICES` en `delivery_nodes.py`):
+  - `entity_resolution` (por defecto): `.c` = Dataplor (limpio de silver, `dataplor_file` = `silver_file`),
+    `.o` = clientes del bottler. Prospectos = `id.c` sin match. Umbral = el del JSON del Front (laxo a propósito),
+    salvo que la persona elija otro en la página de umbral. Un paso basta; `datamatch_loop` lo dice y deja un paso
+    extra opcional (otros parámetros sobre `dataplor_restante_<cliente>_<paso>.csv`).
+  - `iteracion`: el flujo de 2026-11-11 (clientes en `.c`, Dataplor en `.o`, `total_score > 0.5`, la base de clientes
+    se reduce paso a paso, prospectos = puntos Dataplor que ningún cliente tomó), con la nota de que Dataplor en `.c` ya
+    resuelve el problema.
+  - `enriquecimiento`: mismos lados que `iteracion`, umbral alto y pasos repetidos; se entregan los clientes con su
+    match en Dataplor. Queda pendiente hasta que alguien lo necesite: se ofrece, pero el agente lo detiene (no
+    tiene ruta gold en el DWH y no se inventa).
+- El paso es genérico: siempre reduce la base `.c`. Los conteos se llaman `c_inicio` / `c_con_match` /
+  `c_restantes` (`step_count` lee también los `clientes_*` de corridas viejas). Cada archivo de matches trae
+  `dataplor_id` (el id Dataplor del match, esté en `.c` o en `.o`); prospectos y QA de prospección lo leen (archivos viejos:
+  `id.o`). `check_sides` detiene el paso si el JSON del Front pone la base de clientes del lado contrario al modo.
+  `step_columns` pasa a `match_c_id` / `match_o_id`. En `entity_resolution` el paquete gold cuenta cada cliente una
+  vez aunque sea el match de varios puntos (`clientes_con_match_acumulado`), y el QA del paso cuenta esas repeticiones de `.o`
+  como informativas, no como falla. El JSON del paso se sube sin `slack` (persona a cargo).
+- Por qué (usuario, 2026-12-03): "Originalmente lo que se hace es poner al censo [...] a la izquierda del lado de
+  clientes, es decir, .c, y a los clientes del bottler del lado de las opciones [...] preferimos sacrificar la
+  calidad del match entre Dataplot y los clientes, tal que los clientes que no hicieron match con un Dataplot
+  efectivamente sean nuevos puntos de venta". Al revés "es más bien un proceso de enriquecimiento". Sobre iterar:
+  el Datamatch "garantiza unicidad por id_c [...] siendo laxos con el umbral [...] los .c que no matchearon con un
+  .o, daría buen indicio de ser un cliente que aún no está en la base de clientes". Nombres: "mantengamos siempre
+  .c y .o [...] preguntando quién es quién". Decisión: "mantengamos por defecto el mecanismo de entity resolution
+  [...] permitamos el proceso 'derecho' o de data enrichment [...] el umbral alto y el mecanismo de repeticiones",
+  "en el caso de enriquecimiento se entregarán los clientes y su respectivo match" y "se mantendrá la opción de
+  hacer la prospección por iteración de match, con la nota diciendo que el datamatch con el censo a la izquierda
+  ya resuelve el problema".
+- Nombres: como el censo de este agente es Dataplor, el código y los textos dicen "dataplor", no "censo" (usuario,
+  2026-12-03: "si el censo es de dataplor, se cambiará 'censo' por 'dataplor' en todas sus referencias").
+- Entregas anteriores: se hicieron con el modo `iteracion` y se dan por buenas (usuario, 2026-12-03); no se revisan.
+
+## 2026-12-03 · Datamatch: rechazar un match revisado (`rechazar_matches`)
+
+- Qué: `DatamatchInputs.rechazar_matches` (ids `.c`) deja esas filas sin match aunque pasen el umbral; el paso se
+  rehace con `redo --after fetch_datamatch --datamatch '{"rechazar_matches": [...]}'`. Un id que no es match del
+  paso detiene el paso. Queda en el resumen (`matches_rechazados`), en las alertas del QA y en el linaje; solo ids.
+- Por qué: Coyoacán nocturnos (`dataplor-20261202-142553-31e6`). Una segunda ejecución del Front (pesos 0.25
+  fonética / 0.45 nombre / 0.3 posición, H3 9/7) no encontró match para 2 puntos que la primera emparejó solo por
+  cercanía (~90–155 m, nombre ~0.2). La persona revisó los pares y decidió: "no son iguales, subimos los no match
+  a 40" (~10 % de los 409 clientes). Los 22 matches que solo dio la segunda ejecución (~660 m, nombre ~0.37) se
+  descartaron como falsos positivos: se queda la primera ejecución.
+- Cierre del paso 1 de Coyoacán (usuario, 2026-12-03): tras revisar pares por percentil, rechazó 3 matches más y
+  luego "Pizza vini": 6 rechazados, 44 puntos sin match (~10.8 % de los clientes). "Para los match quédate con el
+  que tenga mejor total score entre las 3 ejecuciones": el resultado del paso se armó por punto con el mejor
+  `total_score` (columna `ejecucion`; solo para puntos que la ejecución 1 emparejó) y los metadata nombran las 3
+  salidas del Front en el DWH. "No subas todas las ejecuciones, solo los match y no match": se subieron los dos
+  CSV con su metadata y el `_qa.html` del paso; `paso1.json` y el Excel del ciclo quedaron solo en local.
+- Reemplazo del cierre anterior (usuario, 2026-12-03, después de ver el mapa de match / no match): "usa 0.6 como
+  umbral, todo lo que esté abajo es nomatch, regla hard porque necesito un entregable". Se rehízo el paso 1 sobre
+  el mismo archivo combinado con `umbral` 0.6 y `rechazar_matches` vacío (los 6 rechazados ya quedan abajo de 0.6):
+  53 match y 110 prospectos (los 104 sin match del mapa más los 6). Se volvieron a subir, reemplazando, el match /
+  no match del paso, los prospectos gold, los sidecars de la priorización y el paquete gold. El reporte ejecutivo
+  de la entrega de 44 (`…_195350.*`) se borró de la carpeta gold con OK del usuario ("Sí, bórralo").
+
+## 2026-12-03 · Prospectos y paquete gold en `prospection/`
+
+- Qué: `datamatch.prospects_template` pasa de `{layer}/ko/{pais}/{bottler}/prospecting-data/{alcance}/{fecha}` a
+  `{layer}/ko/{pais}/{bottler}/prospection/{alcance}/{fecha}` (prospectos y paquete gold). Es la misma entidad
+  donde el Front deja sus salidas de Datamatch (`gold/ko/mx/femsa/prospection/...`).
+- Por qué (usuario, 2026-12-03, al subir los prospectos de Coyoacán): "cambia '/prospecting-data/' por
+  '/prospection/' en el primer path". Las corridas ya subidas conservan su carpeta.
+
+## 2026-12-03 · Registro de prospección: rutas del DWH
+
+- Qué: `Path Dataplor Clean` toma `silver_file` (el CSV de silver que leyó el Datamatch); antes tomaba la última
+  salida de silver del linaje, que podía ser el Excel del ciclo de Datamatch. `fetch_datamatch` guarda las
+  direcciones que dio la persona (`datamatch_origen`) y el resumen del paso las usa en vez del espejo local;
+  `Path DataMatch` pone `POR COMPLETAR` si el archivo no está en un contenedor del DWH.
+- Por qué: en Coyoacán los metadata del paquete gold decían `Path Dataplor Clean` = `qa_process_report_femsa.xlsx`
+  (que no se subió) y `Path DataMatch` = un archivo local de `data/runs`. Esa corrida se corrigió a mano: CSV de
+  silver y las 3 salidas del Front.
+- Priorización: `Priorizacion_On_Premise_code` no tenía en `main` el ajuste del 2026-11-23 (lectura del JSON
+  aplanado); se reaplicó en la rama `fix/leer-csv-aplanado` (`pipeline/csv_text.py`), sin commit.
+
+## 2026-12-03 · Paquete gold igual a los entregables de Golfo (CSV y mapas)
+
+- Qué: KO y BOTTLER llevan exactamente el encabezado de los CSV entregados de Golfo
+  (`Dataplor_on_premise_priority_Golfo_mx_202610_KO.csv` / `_BOTTLER.csv`): `dataplor_id` como llave en los dos y sin
+  `poi_ref`; las columnas del cliente más cercano se llaman como en Golfo (`ref_ID_cercano`,
+  `ref_Descripción Estado_cercano`, `ref_NombreCliente_cercano`, `ref_Jefatura_cercano`, configurables en
+  `gold_package.client_columns.reference_labels`). Los mapas son la misma página de Golfo
+  (`adapters/assets/prospection_map_golfo.html`, Leaflet por unpkg, Esri Dark Gray, hexágonos amarillos por número de
+  POIs, H3 res 8); `adapters/golfo_map.py` solo llena sus datos. El KO lleva solo hexágonos. Los nombres en el blob
+  siguen en minúsculas y se deja una copia local con los nombres de Golfo en `data/runs/<hilo>/entrega/`.
+- Por qué (usuario, 2026-12-03): "te voy a pasar los csv como se entregaron en ejecuciones pasadas y también el
+  mapa anterior, quiero que pongas los entregables en ese formato/nombre/esquema y para el mapa colores, estilo, vaya
+  todo déjalo igual como esas ejecuciones". Al preguntarle por los choques con decisiones anteriores eligió:
+  nombres "minúsculas en el blob y guarda la copia local con el nombre con sus mayúsculas"; llave "dataplor_id
+  (Golfo)" (reemplaza `poi_ref` del 2026-11-17); mapa KO "Estilo Golfo, solo hexágonos" (el KO de Golfo traía
+  coordenadas de los puntos y de los clientes; aquí no).
+- Reemplaza: el mapa de canvas propio con Esri Light Gray y paleta kin-hexmap (2026-11-17) en el paquete gold, y la
+  regla "sin CDN" para estos dos mapas (Golfo carga Leaflet de unpkg). Los mapas de QA siguen con su estilo.
+- `ref_Descripción Estado_cercano` toma `pos_gerencia`, en el mismo orden en que ya se mapeaban las cuatro columnas de
+  referencia; cambiar la etiqueta en `config.yaml` si la base de otro bottler trae otra columna.
+
+## 2026-12-04 · El formato de Golfo pasa a llamarse "formato estandarizado"
+
+- Qué: el paquete gold de la entrada anterior es el formato estandarizado de todo bottler, no algo de Golfo.
+  `adapters/golfo_map.py` → `adapters/standard_map.py` (`render_standard_map`),
+  `assets/prospection_map_golfo.html` → `assets/prospection_map_estandar.html`; código, config, docs y skill dicen
+  "estandarizado". Las entradas anteriores conservan "Golfo" como historia.
+- Por qué (usuario, 2026-12-04): primero "vamos a dejar fuera lo del formato Golfo, no es algo que quiero
+  generalizar"; luego "podemos dejar de llamarlo formato golfo y llamarlo formato estandarizado".
+- Se queda con "golfo": `mexico_golfo.yaml` (archivo real del repo de priorización, donante de parámetros), el
+  ejemplo de subterritorio "Golfo / Centro Pacífico" y las pruebas que verifican que "Golfo" no se filtre a una
+  página o deck de otro bottler.
+- Leaflet desde unpkg (usuario, 2026-12-04: "Acepta la CDN"): los mapas del formato estandarizado cargan Leaflet
+  1.9.4 de unpkg en vez de incrustarlo; se aceptan la dependencia de red al abrir el mapa y que la página no lleva
+  `integrity` (SRI). Los mapas de QA siguen sin librerías ni CDN.
+- `.gitignore`: `data_cleaning/data/` completo (espejo del DWH, checkpoints y corridas tienen datos de cliente; la
+  política pide ignorar los volúmenes de datos) y excepción para las plantillas `.html` de `adapters/assets/`, que la
+  regla `*.html` de la raíz dejaba fuera. Los 17 archivos de Andina que ya estaban versionados en `data/` salen del
+  repo (siguen en el historial).

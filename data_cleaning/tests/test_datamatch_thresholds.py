@@ -94,6 +94,7 @@ def test_step_writes_the_threshold_page_but_does_not_upload_it(tmp_path: Path):
     )
     inputs = DatamatchInputs(
         datamatch_file="final_output.csv",
+        modo="iteracion",
         clients_file="clientes.csv",
         client_name="andina",
         step_json="paso1.json",

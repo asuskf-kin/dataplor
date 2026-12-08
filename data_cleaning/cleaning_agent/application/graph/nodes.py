@@ -48,7 +48,10 @@ from cleaning_agent.domain.cleaning.step_metrics import analyze_step_drop
 from cleaning_agent.domain.franchises import mark_franchises
 from cleaning_agent.domain.lineage import ArtifactRef, StageRecord, now_iso
 from cleaning_agent.domain.models import (
+    DEFAULT_REPORT_FORMATS,
     INPUT_MODELS,
+    REPORT_FORMAT_FILES,
+    REPORT_FORMAT_LABELS,
     Channel,
     CleaningChoice,
     CleaningMode,
@@ -119,10 +122,12 @@ class Dependencies:
     raw_container: str = "dataplorraw"
     # Default container of the Front step's result (user rule)
     front_container: str = "prospection-datacleaning"
+    # Bronze for the Front: parquet is recommended above this estimated CSV size (MB)
+    bronze_parquet_above_csv_mb: float = 1024.0
     raw_local_dir: Path = Path("data/raw")
     # Production DWH (user-defined): container, path template and local mirror root
     dwh_container: str = "prospecting-data"
-    dwh_path_template: str = "{layer}/ko/{pais}/{bottler}/dataplor/{fecha}"
+    dwh_path_template: str = "{layer}/ko/{pais}/{bottler}/dataplor/{alcance}/{fecha}"
     mirror_root: Path = Path("data")
     # Local folder of each run: intermediate steps and the lineage document
     runs_dir: Path = Path("data/runs")
@@ -147,11 +152,13 @@ class Dependencies:
     registry_registered_by: str = ""
     gold_client_columns: Mapping[str, Any] = field(default_factory=dict)
     # Gold folder of the prospects (user, 2026-11-11): entity prospecting-data
-    prospects_template: str = "{layer}/ko/{pais}/{bottler}/prospecting-data/{fecha}"
+    prospects_template: str = (
+        "{layer}/ko/{pais}/{bottler}/prospection/{alcance}/{fecha}"
+    )
     # Silver folder of each loop step; the step folder (paso1, ...) goes below it.
     # Entity data_match_process, not dataplor: it is the Front's Datamatch (user rule)
     qa_process_template: str = (
-        "{layer}/ko/{pais}/{bottler}/data_match_process/qa_process/{fecha}"
+        "{layer}/ko/{pais}/{bottler}/data_match_process/qa_process/{alcance}/{fecha}"
     )
 
 
@@ -279,6 +286,15 @@ def make_intake(deps: Dependencies) -> NodeFn:
                         "options": [p.value for p in Premise],
                     },
                     {
+                        # Goes in every path of the run: a date alone does not say which
+                        # zone/segment a file covers (user, 2026-12-03)
+                        "name": "alcance",
+                        "question": (
+                            "Alcance de la corrida: zona y segmento en snake_case "
+                            "(p. ej. coyoacan_nocturnos)"
+                        ),
+                    },
+                    {
                         "name": "dataplor_raw",
                         "question": "Path del Dataplor raw (.parquet, part-*.parquet o .csv)",
                     },
@@ -311,6 +327,7 @@ def make_intake(deps: Dependencies) -> NodeFn:
             "bottler": parsed.bottler,
             "channel": parsed.channel.value,
             "premise": parsed.premise.value,
+            "alcance": parsed.alcance,
             **_ok(),
         }
 
@@ -327,8 +344,8 @@ def _check_raw(deps: Dependencies, raw: str) -> list[str]:
     if not deps.storage.is_configured():
         return [
             (
-                "dataplor_raw: Azure is not configured (AZURE_STORAGE_CONNECTION_STRING "
-                "in .env or the environment)"
+                "dataplor_raw: Azure is not configured (AZURE_STORAGE_ACCOUNT_URL "
+                "in .env or the environment, plus `az login`)"
             )
         ]
     try:
@@ -595,7 +612,18 @@ def make_confirm_plan(deps: Dependencies) -> NodeFn:
                 "modules": [{"id": m, "name": MODULE_NAMES[m]} for m in proposed],
                 "available_modules": MODULE_NAMES,
                 "notes": notes,
-                "answer_format": {"approved": True, "modules": proposed, "note": None},
+                # Executive report formats for the whole run (user, 2026-12-03)
+                "report_formats": {
+                    "pregunta": "¿En qué formatos genero el reporte ejecutivo?",
+                    "opciones": REPORT_FORMAT_LABELS,
+                    "recomendado": DEFAULT_REPORT_FORMATS,
+                },
+                "answer_format": {
+                    "approved": True,
+                    "modules": proposed,
+                    "report_formats": DEFAULT_REPORT_FORMATS,
+                    "note": None,
+                },
                 "errors": state.get("errors", []),
             }
         )
@@ -613,11 +641,19 @@ def make_confirm_plan(deps: Dependencies) -> NodeFn:
             "status": "planned",
             "modules": modules,
             "plan_notes": notes,
+            "report_formats": parsed.report_formats,
             "note": parsed.note,
             **_ok(),
         }
 
     return confirm_plan
+
+
+def report_formats(state: CleaningState) -> tuple[str, ...]:
+    """Files of the executive report for this run. Runs planned before the option
+    existed keep the three formats they were planned with."""
+    choice = state.get("report_formats")
+    return REPORT_FORMAT_FILES.get(str(choice), REPORT_FORMAT_FILES["todos"])
 
 
 def make_prefilter(deps: Dependencies) -> NodeFn:
@@ -935,4 +971,5 @@ def layer_dir(deps: Dependencies, state: CleaningState, layer: Layer) -> Path:
         state.get("bottler", ""),
         str(state.get("run_date", "")),
         deps.dwh_path_template,
+        alcance=str(state.get("alcance") or ""),
     )
