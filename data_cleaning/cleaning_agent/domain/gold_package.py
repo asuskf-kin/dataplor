@@ -20,12 +20,16 @@ import numpy as np
 import polars as pl
 from unidecode import unidecode
 
+from cleaning_agent.domain.category_exclusions import normalize_categories
+
 # A prospect within this distance of a current client is "dentro" (inside the routes)
 AREA_RADIUS_M = 300.0
 INSIDE, OUTSIDE = "dentro", "fuera"
 EXISTENCE = ("high", "moderate", "low")
 HIGH_MODERATE = ("high", "moderate")
 OTHERS = "Otros"
+# Package QA reason for the categories the bottler asked to leave out (config category_exclusions)
+EXCLUDED_CATEGORY_REASON = "Categoría excluida a pedido del embotellador (business_category)"
 
 # KO: what Coca-Cola sees, in the standardized format. No name, address,
 # coordinates or client data; dataplor_id is the shared key with the BOTTLER version
@@ -169,14 +173,47 @@ def period_label(period: str) -> str:
     return f"{MONTHS[int(period[4:]) - 1]} {period[:4]}"
 
 
+def without_excluded_categories(
+    scored: pl.DataFrame, categories: list[str]
+) -> tuple[pl.DataFrame, dict[str, int]]:
+    """The priorización without the bottler's excluded categories, and how many left per category.
+
+    Categories are compared as Dataplor writes them (``night_club``); a row without
+    business_category stays.
+    """
+    wanted = normalize_categories(categories)
+    if not wanted or "business_category" not in scored.columns:
+        return scored, {}
+    # Same spelling on both sides: lowercase, spaces as "_" (``Night Club`` = ``night_club``)
+    category = (
+        pl.col("business_category")
+        .cast(pl.Utf8)
+        .str.strip_chars()
+        .str.to_lowercase()
+        .str.replace_all(r"\s+", "_")
+    )
+    out = category.is_in(wanted).fill_null(False)
+    removed = scored.filter(out).group_by(category.alias("c")).len()
+    by_category = {str(c): int(n) for c, n in removed.iter_rows()}
+    return scored.filter(~out), by_category
+
+
 def package_qa(
     scored_rows: int,
     ko_rows: int,
     bottler_rows: int,
     ko_columns: list[str],
     priorities: int,
+    excluded_by_category: dict[str, int] | None = None,
 ) -> dict[str, Any]:
-    """Checks of the package before it goes to gold."""
+    """Checks of the package before it goes to gold.
+
+    ``scored_rows`` counts the priorización rows that stay; ``excluded_by_category`` the
+    ones the bottler asked to leave out (config ``category_exclusions``), already removed.
+    """
+    excluded = dict(sorted((excluded_by_category or {}).items(), key=lambda kv: (-kv[1], kv[0])))
+    n_excluded = sum(excluded.values())
+    read = scored_rows + n_excluded
     leaked = [c for c in ko_columns if c in KO_FORBIDDEN or c.startswith("ref_")]
     checks = [
         {
@@ -196,11 +233,14 @@ def package_qa(
         },
     ]
     return {
-        "filas_leidas": scored_rows,
+        "filas_leidas": read,
         "filas_conservadas": ko_rows,
-        "filas_eliminadas": scored_rows - ko_rows,
-        "pct_eliminado": 0.0,
-        "eliminadas_por_motivo": {},
+        "filas_eliminadas": read - ko_rows,
+        "pct_eliminado": round(n_excluded / read * 100, 2) if read else 0.0,
+        "eliminadas_por_motivo": (
+            {EXCLUDED_CATEGORY_REASON: n_excluded} if n_excluded else {}
+        ),
+        "eliminadas_por_categoria": excluded,
         "checks": checks,
         "qa_ok": all(c["ok"] for c in checks),
     }

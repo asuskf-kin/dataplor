@@ -19,6 +19,7 @@ from pydantic import (
     model_validator,
 )
 
+from cleaning_agent.domain.category_exclusions import normalize_categories
 from cleaning_agent.domain.sales_priority import INPUT_KEYS as SALES_PRIORITY_INPUTS
 from cleaning_agent.domain.sales_priority import spec_for
 from cleaning_agent.domain.warehouse import scope_folder
@@ -189,6 +190,12 @@ class _ParquetSource(_Answer):
     # Chains and modern formats leave before bronze; proposed on when the run is
     # 'tradicional' (domain/modern_trade.py)
     exclude_modern_trade: bool = False
+    # Categories the bottler asked to leave out of its prospection (config.yaml
+    # category_exclusions), proposed per country and bottler; spaces become "_"
+    excluded_categories: list[str] = Field(
+        default_factory=list,
+        description="business_category values removed before bronze (bottler's request)",
+    )
     batch_size: PositiveInt = Field(200_000, le=2_000_000)
     max_batches: PositiveInt | None = Field(None, description="null = whole file")
 
@@ -196,6 +203,11 @@ class _ParquetSource(_Answer):
     @classmethod
     def _parquet(cls, value: str) -> str:
         return _check_path(value, (".parquet",))
+
+    @field_validator("excluded_categories")
+    @classmethod
+    def _categories(cls, values: list[str]) -> list[str]:
+        return normalize_categories(values)
 
 
 class GeojsonInputs(OutputPaths, _ParquetSource):
@@ -697,6 +709,15 @@ class GoldPackageRequest(BaseModel):
     # (Dataplor_on_premise_priority_Femsa_mx_202612_KO.csv…). Never uploaded: the blob
     # keeps the lowercase names (user, 2026-12-03). None = no copy
     local_copy_dir: Path | None = None
+    # Categories the bottler asked to leave out (config category_exclusions): removed from
+    # the priorización before anything is written, also for runs whose bronze predates the
+    # rule (user, 2026-12-09: filter the existing ar/andina gold)
+    excluded_categories: list[str] = Field(default_factory=list)
+
+    @field_validator("excluded_categories")
+    @classmethod
+    def _excluded(cls, values: list[str]) -> list[str]:
+        return normalize_categories(values)
 
     def names(self) -> dict[str, str]:
         base = f"{self.bottler}_{self.country}_{self.period}"
@@ -735,6 +756,8 @@ class GoldPackageResult(BaseModel):
     # The client base had latitude/longitude in each other's column (fixed, flagged)
     client_coordinates_swapped: bool = False
     figures: dict[str, Any]
+    # Priorización rows removed per business_category at the bottler's request
+    excluded_by_category: dict[str, int] = Field(default_factory=dict)
 
 
 class PriorizacionResult(BaseModel):

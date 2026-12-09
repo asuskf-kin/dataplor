@@ -23,6 +23,7 @@ from cleaning_agent.application.graph.nodes import (
 )
 from cleaning_agent.application.graph.state import CleaningState
 from cleaning_agent.application.graph.warehouse_nodes import local_mirror
+from cleaning_agent.domain.category_exclusions import excluded_categories_for
 from cleaning_agent.domain.datamatch_policy import developer_alerts
 from cleaning_agent.domain.datamatch_steps import ITERATION, dataplor_in_c, step_count
 from cleaning_agent.domain.gold_package import package_qa, period_label
@@ -116,6 +117,9 @@ def gold_request(
         client_columns=client_columns_for(deps, country, bottler),
         # Standardized delivery names, local only (git-ignored run folder, never uploaded)
         local_copy_dir=deps.runs_dir / state["run_id"] / "entrega",
+        excluded_categories=excluded_categories_for(
+            deps.category_exclusions, country, bottler
+        ),
     )
 
 
@@ -215,6 +219,7 @@ def write_package_sidecars(
         result.bottler_rows,
         result.ko_column_names,
         result.prioritized,
+        result.excluded_by_category,
     )
     if not qa["qa_ok"]:
         return {}, {}, qa
@@ -254,9 +259,9 @@ def write_package_sidecars(
                 "canal": state.get("channel"),
                 "analisis": "paquete_gold_prospeccion",
                 "audiencia": folder.replace("results_", "") or "ambas",
-                "#": {"total": result.rows, "utiles": result.ko_rows},
-                "% datos utiles": 100.0,
-                "por que se limpiaron": {},
+                "#": {"total": qa["filas_leidas"], "utiles": result.ko_rows},
+                "% datos utiles": round(100.0 - qa["pct_eliminado"], 2),
+                "por que se limpiaron": qa["eliminadas_por_motivo"],
                 "alertas": alerts,
                 "POR VERIFICAR": alerts,
                 "insumos": [request.scored_file, request.clients_file],

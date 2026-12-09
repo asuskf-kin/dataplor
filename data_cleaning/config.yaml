@@ -112,6 +112,57 @@ territory_filter:
   # true = también guardar los puntos fuera del territorio como territory_outside.parquet.
   save_outside: false
 
+# Categorías que el embotellador pidió sacar de SU prospección (sí venden bebidas, por eso no
+# van en domain/beverage_categories.py). Se quitan en el pre-filtro, antes de bronze, en los modos
+# geojson y clientes_bottler; el agente las propone en el formulario según país y bottler.
+# Formato: <pais ISO 2>: <bottler>: [business_category de Dataplor, con _ en vez de espacio].
+category_exclusions:
+  ar:
+    # Feedback Andina AR (usuario, 2026-12-09): "remover puntos que conversamos (categorias)".
+    # Corregidos contra el Dataplor AR: espreso_bar -> espresso_bar, live music var ->
+    # live_music_bar, sankc var -> snack_bar, welleness hostel -> wellness_hotel.
+    andina:
+      - disco
+      - dog_cafe
+      - espresso_bar
+      - extended_stay_hotel
+      - gastropub
+      - gay_bar
+      - gluten_free_restaurant
+      - gym
+      - high_school
+      - hoagie_restaurant
+      - hostel
+      - hotel
+      - ice_cream_shop
+      - inn
+      - internet_cafe
+      - karaoke_bar
+      - live_music_bar
+      - love_hotel
+      - meal_takeaway
+      - motel
+      - night_club
+      - pancake_house
+      - pastry_shop
+      - piano_bar
+      - private_school
+      - private_university
+      - pub
+      - public_school
+      - public_university
+      - resort_hotel
+      - school_lunch_center
+      - snack_bar
+      - stand_bar
+      - technical_university
+      - university
+      - vegan_restaurant
+      - vegetarian_restaurant
+      - wellness_hotel
+      - wine_bar
+      - youth_hostel
+
 # Modo "clientes_bottler": deja los puntos de Dataplor a menos de radius_m de un cliente.
 client_filter:
   parquet: "data/raw/mx/centro_pacifico/part-*.parquet"

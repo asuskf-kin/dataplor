@@ -61,15 +61,22 @@ close they are to current routes — and deliver it to the warehouse and to the 
   except `KEEP_CATEGORIES` (pharmacy, rest/truck stops, social clubs, confectionery…), plus the listed
   categories of mixed groups (clothing or hardware stores, playgrounds, tour agencies, `vacation_rental`…).
   A category not listed in a mixed group stays; a point without `business_category` stays.
+- Both also drop the categories the bottler asked to leave out of its prospection (`excluded_categories`,
+  proposed from `config.yaml` `category_exclusions.<pais>.<bottler>`; `domain/category_exclusions.py`).
+  These do sell beverages, so they are not in the global rule. Names are Dataplor's `business_category`
+  (spaces become `_`); counted under `excluded_category`, after the non-beverage step. ar/andina: 40
+  categories (bars, nightlife, lodging, gyms, schools, universities…; user, 2026-12-09). The `ninguno` mode
+  has no pre-filter, so it does not apply there.
 - A **tradicional** run also drops modern trade (`exclude_modern_trade`, proposed on when the intake says
   tradicional; `domain/modern_trade.py`): every point with `chain_name` or `chain_id`, and the modern
   formats (supermarket, hypermarket, shopping_center, department_store, outlet, warehouse/wholesale club,
   discount_store, wholesaler) even without a chain. An independent pharmacy, gas station or convenience
-  store stays. Order per point: coordinates → status → category → modern trade → territory/radius, each
+  store stays. Order per point: coordinates → status → category → bottler's excluded categories → modern
+  trade → territory/radius, each
   removed point counted once.
 - Bronze QA: rows read = removed (by reason) + kept; the file has the kept rows. The QA page lists the
-  non-beverage and the modern-trade points per `business_category`, and a check makes each list add up to
-  its reason.
+  removed categories (non-beverage plus the bottler's exclusions) and the modern-trade points per
+  `business_category`, and a check makes each list add up to its reasons.
 - Bronze also ships `<name>_custom_bcat.xlsx` (`adapters/category_report.py`), the team's custom_bcat layout:
   KEEP (categories in the bronze file, count, `Included`) beside DISCARD (non-beverage categories removed,
   count, `Excluded`), plus a sheet "Canal moderno". Category names and counts only; it is the starting point
@@ -300,6 +307,9 @@ User, 2026-11-23 ("agrega este qa después de pasar los pasos"), adapted from th
   Iron/Bronze/Silver/Gold; no client column (`pos_id`, sales).
 
 ### 4.6 Gold delivery package (standardized format)
+- **Bottler's excluded categories** (`category_exclusions.<pais>.<bottler>`, §pre-filter) leave the priorización
+  first, so no file of the package carries them, even when the bronze predates the rule. The package QA counts
+  them as removed ("Categoría excluida a pedido del embotellador") and the deck's Dataplor total drops them.
 - **Nearest client** (haversine BallTree) for every prospect → `ref_<column>_cercano`, `dist_ref_m`.
 - **Area**: `dentro` when `dist_ref_m ≤ 300`, else `fuera`.
 - **Priority**: 1 Dentro·High, 2 Dentro·Moderate, 3 Dentro·Low, 4 Fuera·High, 5 Fuera·Moderate, 6 Fuera·Low.

@@ -46,6 +46,7 @@ from cleaning_agent.application.ports import (
     SalesPriorityPort,
     StoragePort,
 )
+from cleaning_agent.domain.category_exclusions import excluded_categories_for
 from cleaning_agent.domain.cleaning.step_metrics import analyze_step_drop
 from cleaning_agent.domain.franchises import mark_franchises
 from cleaning_agent.domain.lineage import ArtifactRef, StageRecord, now_iso
@@ -111,6 +112,10 @@ class Dependencies:
     gold_package: GoldPackagePort
     defaults: Mapping[CleaningMode, dict[str, Any]]
     default_modules: list[int]
+    # Categories each bottler asked to leave out of its prospection: {pais: {bottler: [...]}}
+    category_exclusions: Mapping[str, Mapping[str, list[str]]] = field(
+        default_factory=dict
+    )
     items_to_track: list[str] = field(default_factory=list)
     max_attempts: int = 3
     modules_for: Callable[[str], Mapping[int, CleaningModule]] = catalog_for
@@ -494,6 +499,9 @@ def form_defaults(
         defaults["parquet"] = raw
         # A traditional-trade run drops chains and modern formats before bronze
         defaults["exclude_modern_trade"] = state.get("channel") == "tradicional"
+        defaults["excluded_categories"] = excluded_categories_for(
+            deps.category_exclusions, country, folder
+        )
     return defaults
 
 

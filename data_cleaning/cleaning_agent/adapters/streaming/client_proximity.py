@@ -23,6 +23,7 @@ from sklearn.neighbors import BallTree
 from cleaning_agent.adapters.streaming.territory import (
     ChunkedWriter,
     active_open_mask,
+    drop_excluded_categories,
     drop_modern_trade,
     drop_non_beverage,
     extract_coordinates,
@@ -54,6 +55,8 @@ class ClientProximityConfig:
     max_batches: int | None = None
     exclude_non_beverage: bool = True
     exclude_modern_trade: bool = False
+    # business_category values the bottler asked to leave out (config category_exclusions)
+    excluded_categories: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         if not self.parquet_files:
@@ -137,7 +140,7 @@ def filter_dataplor_by_client_proximity(
     Returns:
         Run counts. They always add up:
         ``rows_read = invalid_coordinates + dropped_by_status + non_beverage_category
-        + modern_trade + near_client + far_from_client``.
+        + excluded_category + modern_trade + near_client + far_from_client``.
 
     Raises:
         FileNotFoundError: If the client CSV or a Parquet file is missing.
@@ -171,6 +174,13 @@ def filter_dataplor_by_client_proximity(
                 candidates = drop_non_beverage(
                     batch, candidates, counts, removed_by_category
                 )
+            candidates = drop_excluded_categories(
+                batch,
+                candidates,
+                config.excluded_categories,
+                counts,
+                removed_by_category,
+            )
             if config.exclude_modern_trade:
                 candidates = drop_modern_trade(
                     batch, candidates, counts, removed_modern
