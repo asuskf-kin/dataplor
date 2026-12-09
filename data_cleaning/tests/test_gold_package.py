@@ -16,6 +16,7 @@ from cleaning_agent.adapters.gold_package import FileGoldPackage, GoldPackageErr
 from cleaning_agent.adapters.prospection_map import map_prospects
 from cleaning_agent.adapters.standard_map import render_standard_map
 from cleaning_agent.domain.gold_package import (
+    EXCLUDED_CATEGORY_REASON,
     KO_COLUMNS,
     canonical_names,
     coordinates_swapped,
@@ -23,6 +24,7 @@ from cleaning_agent.domain.gold_package import (
     package_qa,
     period_label,
     priority_label,
+    without_excluded_categories,
 )
 from cleaning_agent.domain.models import ClientColumns, GoldPackageRequest
 
@@ -515,3 +517,54 @@ def test_client_columns_match_in_any_case(tmp_path: Path, request_: GoldPackageR
     )
     first = bottler.filter(pl.col("dataplor_id") == "dp0").row(0, named=True)
     assert first["ref_ID_cercano"] == "c1"
+
+
+def test_package_leaves_out_the_bottler_excluded_categories(
+    tmp_path: Path, request_: GoldPackageRequest
+):
+    # User, 2026-12-09: the existing ar/andina gold is rebuilt without these categories
+    request = request_.model_copy(update={"excluded_categories": ["bar", "Cafe"]})
+    scored = pl.read_csv(tmp_path / request.scored_file, infer_schema=False)
+    category = pl.col("business_category").str.to_lowercase()
+    expected = {
+        c: scored.filter(category == c).height for c in ("bar", "cafe")
+    }
+
+    result = FileGoldPackage(tmp_path, BRAND, TEMPLATE).build(request)
+
+    kept = 40 - sum(expected.values())
+    assert result.rows == result.ko_rows == result.bottler_rows == kept
+    assert result.excluded_by_category == expected
+    for name in ("bottler_csv", "full_csv"):
+        folder = "results_bottler" if name == "bottler_csv" else ""
+        written = pl.read_csv(
+            request.out_dir / folder / request.names()[name], infer_schema=False
+        )
+        assert not written.filter(
+            pl.col("business_category").str.to_lowercase().is_in(["bar", "cafe"])
+        ).height
+    # The deck's Dataplor universe drops the excluded points too
+    assert result.figures["dataplor_total"] == 45 - sum(expected.values())
+    qa = package_qa(
+        result.rows,
+        result.ko_rows,
+        result.bottler_rows,
+        result.ko_column_names,
+        result.prioritized,
+        result.excluded_by_category,
+    )
+    assert qa["qa_ok"]
+    assert qa["filas_leidas"] == 40
+    assert qa["eliminadas_por_motivo"] == {
+        EXCLUDED_CATEGORY_REASON: sum(expected.values())
+    }
+
+
+def test_without_excluded_categories_keeps_rows_without_category():
+    scored = pl.DataFrame({"business_category": ["hotel", None, "Hotel ", "resto"]})
+
+    kept, removed = without_excluded_categories(scored, ["hotel"])
+
+    assert kept["business_category"].to_list() == [None, "resto"]
+    assert removed == {"hotel": 2}
+    assert without_excluded_categories(scored, [])[0].height == 4

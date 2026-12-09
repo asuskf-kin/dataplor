@@ -63,6 +63,8 @@ class TerritoryFilterConfig:
     outside_output: Path | None = None
     exclude_non_beverage: bool = True
     exclude_modern_trade: bool = False
+    # business_category values the bottler asked to leave out (config category_exclusions)
+    excluded_categories: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         if not self.parquet_files:
@@ -258,6 +260,41 @@ def drop_non_beverage(
     )
 
 
+def excluded_category_mask(
+    batch: pa.RecordBatch, excluded: frozenset[str]
+) -> np.ndarray:
+    """True where business_category is one the bottler asked to leave out.
+
+    No list, or a batch without business_category, removes nothing.
+    """
+    if not excluded or "business_category" not in batch.schema.names:
+        return np.zeros(batch.num_rows, dtype=bool)
+    business = _text_column(batch, "business_category")
+    return np.asarray([value in excluded for value in business], dtype=bool)
+
+
+def drop_excluded_categories(
+    batch: pa.RecordBatch,
+    candidates: np.ndarray,
+    excluded: frozenset[str],
+    counts: Counter[str],
+    removed_by_category: Counter[str] | None,
+) -> np.ndarray:
+    """Candidates minus the bottler's excluded categories; counted under ``excluded_category``.
+
+    Runs after the non-beverage step, so a point is counted for one reason only. Its
+    categories join ``removed_by_category``: the QA breakdown covers both reasons.
+    """
+    return _drop(
+        batch,
+        candidates,
+        excluded_category_mask(batch, excluded),
+        "excluded_category",
+        counts,
+        removed_by_category,
+    )
+
+
 def drop_modern_trade(
     batch: pa.RecordBatch,
     candidates: np.ndarray,
@@ -434,6 +471,9 @@ def process_batch(
         candidates &= active_open
     if config.exclude_non_beverage:
         candidates = drop_non_beverage(batch, candidates, counts, removed_by_category)
+    candidates = drop_excluded_categories(
+        batch, candidates, config.excluded_categories, counts, removed_by_category
+    )
     if config.exclude_modern_trade:
         candidates = drop_modern_trade(batch, candidates, counts, removed_modern)
 

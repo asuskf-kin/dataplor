@@ -1,5 +1,22 @@
 # Decisions
 
+## 2026-12-09: ar/andina, categorías excluidas de la prospección
+
+- Qué: nueva lista por país y bottler en `config.yaml` (`category_exclusions`), que el pre-filtro quita
+  antes de bronze (modos distancia y client bottler) y cuenta como `excluded_category` en el QA. Andina AR
+  lleva 40 categorías (bares, vida nocturna, alojamiento, gimnasios, escuelas, universidades…). La lista
+  llegó con espacios, que pasan a `_`, y con cuatro typos corregidos contra el Dataplor AR: `espreso_bar` →
+  `espresso_bar`, `live music var` → `live_music_bar`, `sankc var` → `snack_bar`, `welleness hostel` →
+  `wellness_hotel` (no existe `wellness_hostel`).
+- Por qué: feedback de Andina AR, "remover puntos que conversamos (categorias)"; la persona pidió
+  agregarlas a las categorías a filtrar del Dataplor "para que no aparezcan en la prospección". No van en
+  `beverage_categories.py` porque sí venden bebidas: es una decisión del embotellador, no una regla global.
+- El paquete gold también las quita (`GoldPackageRequest.excluded_categories`, `without_excluded_categories`)
+  antes de escribir KO, BOTTLER, completa, Excel, mapas y deck. Así el gold de ar/andina ya entregado
+  (20261123, bronze anterior a la regla) se reconstruye sin esos puntos; el QA del paquete los cuenta como
+  eliminados por "Categoría excluida a pedido del embotellador" y el universo Dataplor del deck los descuenta.
+  La persona eligió "Filter existing gold" en vez de correr Andina AR de nuevo.
+
 ## 2026-12-04: Datamatch del Front sobre silver, nombre comercial, pesos 0.6/0.4 y umbral 0.7
 
 - Qué: el runbook y la skill describen cómo armar el Datamatch en el Front para que cualquier persona lo

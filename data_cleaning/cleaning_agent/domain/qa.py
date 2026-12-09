@@ -7,6 +7,7 @@ PREFILTER_REASONS = {
     "invalid_coordinates": "Coordenadas inválidas o vacías",
     "dropped_by_status": "No activo o no abierto (dataplor_status / open_closed_status)",
     "non_beverage_category": "Categoría que no vende bebidas (business_category)",
+    "excluded_category": "Categoría excluida a pedido del embotellador (business_category)",
     "modern_trade": "Canal moderno (cadena o formato moderno)",
     "outside_territory": "Fuera del territorio (GeoJSON)",
     "far_from_client": "Lejos de los clientes del bottler (radio)",
@@ -57,9 +58,11 @@ def prefilter_qa(
     if by_category:
         checks.append(
             _breakdown_check(
-                "Las categorías sin bebidas suman lo eliminado por categoría",
+                "Las categorías eliminadas suman lo eliminado por categoría",
                 by_category,
-                int(counts.get("non_beverage_category", 0)),
+                # Both category reasons feed the same per-category breakdown
+                int(counts.get("non_beverage_category", 0))
+                + int(counts.get("excluded_category", 0)),
             )
         )
     modern = _ranked(removed_modern)

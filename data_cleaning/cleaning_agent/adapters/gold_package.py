@@ -46,6 +46,7 @@ from cleaning_agent.domain.gold_package import (
     opportunity_by,
     opportunity_summary,
     with_priority,
+    without_excluded_categories,
 )
 from cleaning_agent.domain.models import (
     ClientColumns,
@@ -180,10 +181,15 @@ class FileGoldPackage:
     # --- build ---------------------------------------------------------------------
     def _prepare(
         self, request: GoldPackageRequest
-    ) -> tuple[pl.DataFrame, pl.DataFrame, bool, pl.DataFrame]:
-        """Scored prospects, clients, swapped flag and prospects with priority + hexes."""
-        scored = pl.read_csv(
-            resolve(self.project_root, request.scored_file), infer_schema=False
+    ) -> tuple[pl.DataFrame, pl.DataFrame, bool, pl.DataFrame, dict[str, int]]:
+        """Scored prospects, clients, swapped flag, prospects with priority + hexes and
+        the rows removed per excluded category."""
+        # The bottler's excluded categories leave first: no file of the package has them
+        scored, excluded = without_excluded_categories(
+            pl.read_csv(
+                resolve(self.project_root, request.scored_file), infer_schema=False
+            ),
+            request.excluded_categories,
         )
         needed = [
             "dataplor_id",
@@ -212,10 +218,10 @@ class FileGoldPackage:
         )
         if regions is not None:
             prospects = prospects.with_columns(pl.Series(REGION, regions))
-        return scored, clients, swapped, prospects
+        return scored, clients, swapped, prospects, excluded
 
     def build(self, request: GoldPackageRequest) -> GoldPackageResult:
-        scored, clients, swapped, prospects = self._prepare(request)
+        scored, clients, swapped, prospects, excluded = self._prepare(request)
         ref_cols = request.client_columns.reference_headers()
 
         out = request.out_dir
@@ -256,8 +262,12 @@ class FileGoldPackage:
             {"ko_csv": ko_csv, "bottler_csv": bottler_csv, "ko_map": ko_map, "bottler_map": bottler_map},
         )
 
+        # Excluded points are not Dataplor universe for this bottler either
         figures = deck_figures(
-            prospects, request.clients_total, request.dataplor_total, request.matched
+            prospects,
+            request.clients_total,
+            request.dataplor_total - sum(excluded.values()),
+            request.matched,
         )
         deck = out / names["deck"]
         render_deck(self.deck_template, deck, figures, request, prospects, self.brand)
@@ -295,6 +305,7 @@ class FileGoldPackage:
             prioritized=int(prospects.get_column("prioridad").is_not_null().sum()),
             client_coordinates_swapped=swapped,
             figures=figures,
+            excluded_by_category=excluded,
         )
 
     def _write_maps(
@@ -326,7 +337,7 @@ class FileGoldPackage:
         The CSVs, Excel and deck are not touched, so files already uploaded keep
         their size and MD5. The client base is read the same way as in build().
         """
-        _, clients, _, prospects = self._prepare(request)
+        _, clients, _, prospects, _ = self._prepare(request)
         ko_map, bottler_map = self._write_maps(request, prospects, clients)
         _local_copy(request, {"ko_map": ko_map, "bottler_map": bottler_map})
         logger.info("Maps rebuilt for %s in %s", request.run_name, request.out_dir)

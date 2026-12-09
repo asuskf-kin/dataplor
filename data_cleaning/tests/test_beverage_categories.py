@@ -195,7 +195,7 @@ def test_qa_page_lists_the_removed_categories():
 
     page = qa_html({"qa": qa, "capa": "bronze", "archivo": "x.parquet"}, BRAND)
 
-    assert "Categorías que no venden bebidas" in page
+    assert "Categorías eliminadas" in page
     assert "<code>bus_stop</code>" in page
 
 

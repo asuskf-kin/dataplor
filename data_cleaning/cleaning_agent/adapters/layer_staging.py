@@ -151,7 +151,7 @@ def qa_html(meta: dict[str, Any], brand: KinBrand) -> str:
         or "<tr><td colspan='2'>Ninguno</td></tr>"
     )
     categories = _category_rows(
-        qa.get("eliminadas_por_categoria", {}), "Categorías que no venden bebidas"
+        qa.get("eliminadas_por_categoria", {}), "Categorías eliminadas (sin bebidas o excluidas por el embotellador)"
     ) + _category_rows(
         qa.get("eliminadas_canal_moderno", {}),
         "Canal moderno (cadena o formato moderno)",
