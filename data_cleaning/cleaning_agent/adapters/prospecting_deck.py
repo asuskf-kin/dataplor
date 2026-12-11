@@ -207,6 +207,15 @@ def _table_image(
     return _png(fig)
 
 
+def hex_alpha(count: int, peak: int) -> float:
+    """Hexagon opacity, 0.2 for the emptiest to 1 for the densest cell.
+
+    ``0.2 + 0.8 * count / peak`` can round above 1 (``0.8 * 7 / 7`` is
+    0.8000000000000002), which matplotlib rejects.
+    """
+    return min(1.0, 0.2 + 0.8 * count / peak)
+
+
 def _hex_map_image(brand: KinBrand, prospects: pl.DataFrame, city: str) -> bytes:
     """Density of High/Moderate prospects per H3 hexagon in the top city (offline)."""
     import h3
@@ -231,7 +240,7 @@ def _hex_map_image(brand: KinBrand, prospects: pl.DataFrame, city: str) -> bytes
             [p[1] for p in ring],
             [p[0] for p in ring],
             color=yellow,
-            alpha=0.2 + 0.8 * count / peak,
+            alpha=hex_alpha(count, peak),
             linewidth=0.3,
             edgecolor=brand.color("ka-color-black"),
         )
