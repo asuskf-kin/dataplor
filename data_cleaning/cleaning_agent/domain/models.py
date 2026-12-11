@@ -190,11 +190,11 @@ class _ParquetSource(_Answer):
     # Chains and modern formats leave before bronze; proposed on when the run is
     # 'tradicional' (domain/modern_trade.py)
     exclude_modern_trade: bool = False
-    # Categories the bottler asked to leave out of its prospection (config.yaml
-    # category_exclusions), proposed per country and bottler; spaces become "_"
+    # Categories left out of the prospection (config.yaml category_exclusions: the general
+    # list plus any a person asked for this bottler); spaces become "_"
     excluded_categories: list[str] = Field(
         default_factory=list,
-        description="business_category values removed before bronze (bottler's request)",
+        description="business_category values removed before bronze",
     )
     batch_size: PositiveInt = Field(200_000, le=2_000_000)
     max_batches: PositiveInt | None = Field(None, description="null = whole file")
@@ -709,7 +709,7 @@ class GoldPackageRequest(BaseModel):
     # (Dataplor_on_premise_priority_Femsa_mx_202612_KO.csv…). Never uploaded: the blob
     # keeps the lowercase names (user, 2026-12-03). None = no copy
     local_copy_dir: Path | None = None
-    # Categories the bottler asked to leave out (config category_exclusions): removed from
+    # Categories left out of the prospection (config category_exclusions): removed from
     # the priorización before anything is written, also for runs whose bronze predates the
     # rule (user, 2026-12-09: filter the existing ar/andina gold)
     excluded_categories: list[str] = Field(default_factory=list)

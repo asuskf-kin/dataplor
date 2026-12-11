@@ -63,7 +63,7 @@ class TerritoryFilterConfig:
     outside_output: Path | None = None
     exclude_non_beverage: bool = True
     exclude_modern_trade: bool = False
-    # business_category values the bottler asked to leave out (config category_exclusions)
+    # business_category values left out of the prospection (config category_exclusions)
     excluded_categories: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
@@ -263,7 +263,7 @@ def drop_non_beverage(
 def excluded_category_mask(
     batch: pa.RecordBatch, excluded: frozenset[str]
 ) -> np.ndarray:
-    """True where business_category is one the bottler asked to leave out.
+    """True where business_category is one left out of the prospection.
 
     No list, or a batch without business_category, removes nothing.
     """

@@ -1,5 +1,24 @@
 # Decisions
 
+## 2026-12-11: categorías excluidas, generales para todo país y bottler
+
+- Qué: la lista de 40 categorías de `category_exclusions` (bares, vida nocturna, alojamiento, gimnasios,
+  escuelas, universidades…) pasa de `ar.andina` a `general`: el pre-filtro y el paquete gold la aplican en
+  toda corrida. `por_bottler.<pais>.<bottler>` suma categorías solo cuando una persona lo pide explícitamente
+  para un bottler (hoy vacío). La razón del QA pasa a "Categoría excluida de la prospección".
+- Por qué: usuario, "they should be general, not just for arg, unless the user explicitely tells you
+  otherwise". Sacar categorías es trabajo de la prospección: el repo de scoring puntúa la lista que recibe
+  y solo las vuelve a quitar en la excepción de Andina AR (`exclude_categories` en su `COUNTRY_SETTINGS`).
+- Se suman 34 categorías de lugares que no compran por sí mismos (usuario: "all types of theathres,
+  stadiums, airports (the airport location directly, not stores inside an airport), amusement"; "Remove
+  those who will not sell anything like big theaters"): aeropuertos, cines, teatros y salas grandes,
+  compañías y productoras, estadios, arenas, pistas, parques de diversiones. Quedan `dinner_theater` ("that
+  is ok to keep it") y los lugares chicos que venden (centros de entretención infantil, juegos, circo,
+  ferias, teatros chicos). Las cadenas tipo McDonald's ya salen en corridas tradicional por
+  `exclude_modern_trade` (`chain_name`/`chain_id`); no son una categoría.
+- Corridas ya entregadas no cambian solas: el gold de cl/embonor (20261204) se armó sin la lista y tiene
+  5.539 de sus 45.003 prospectos en estas categorías; reconstruirlo y reemplazarlo en Azure requiere el OK.
+
 ## 2026-12-09: ar/andina, categorías excluidas de la prospección
 
 - Qué: nueva lista por país y bottler en `config.yaml` (`category_exclusions`), que el pre-filtro quita

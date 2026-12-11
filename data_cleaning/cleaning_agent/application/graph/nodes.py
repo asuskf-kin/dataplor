@@ -112,7 +112,9 @@ class Dependencies:
     gold_package: GoldPackagePort
     defaults: Mapping[CleaningMode, dict[str, Any]]
     default_modules: list[int]
-    # Categories each bottler asked to leave out of its prospection: {pais: {bottler: [...]}}
+    # Categories left out of every prospection, and the additions a person asked for one
+    # bottler only: {pais: {bottler: [...]}} (config category_exclusions)
+    general_category_exclusions: list[str] = field(default_factory=list)
     category_exclusions: Mapping[str, Mapping[str, list[str]]] = field(
         default_factory=dict
     )
@@ -500,7 +502,7 @@ def form_defaults(
         # A traditional-trade run drops chains and modern formats before bronze
         defaults["exclude_modern_trade"] = state.get("channel") == "tradicional"
         defaults["excluded_categories"] = excluded_categories_for(
-            deps.category_exclusions, country, folder
+            deps.general_category_exclusions, deps.category_exclusions, country, folder
         )
     return defaults
 

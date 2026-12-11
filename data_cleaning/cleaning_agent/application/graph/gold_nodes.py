@@ -118,7 +118,7 @@ def gold_request(
         # Standardized delivery names, local only (git-ignored run folder, never uploaded)
         local_copy_dir=deps.runs_dir / state["run_id"] / "entrega",
         excluded_categories=excluded_categories_for(
-            deps.category_exclusions, country, bottler
+            deps.general_category_exclusions, deps.category_exclusions, country, bottler
         ),
     )
 

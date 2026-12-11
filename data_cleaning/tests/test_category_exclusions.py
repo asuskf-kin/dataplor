@@ -1,4 +1,4 @@
-"""Categories a bottler asked to leave out of its prospection (config category_exclusions)."""
+"""Categories left out of every prospection, plus per-bottler additions (config category_exclusions)."""
 
 from collections import Counter
 from pathlib import Path
@@ -19,7 +19,7 @@ from cleaning_agent.domain.category_exclusions import (
 )
 from cleaning_agent.domain.models import CleaningMode, ClientInputs
 from cleaning_agent.domain.qa import prefilter_qa
-from cleaning_agent.settings import CATEGORY_EXCLUSIONS
+from cleaning_agent.settings import CATEGORY_EXCLUSIONS, GENERAL_CATEGORY_EXCLUSIONS
 from tests.fakes import make_deps
 
 CLIENT_LAT, CLIENT_LON = -34.6, -58.4
@@ -31,37 +31,70 @@ def test_spaces_become_underscores_like_dataplor():
     assert normalize_categories(["Hotel", "hotel", " ", "gym"]) == ["hotel", "gym"]
 
 
-def test_lookup_is_per_country_and_bottler():
-    exclusions = {"ar": {"andina": ["night club", "gym"]}}
+def test_general_list_applies_to_every_country_and_bottler():
+    general = ["night club", "gym"]
 
-    assert excluded_categories_for(exclusions, "AR", "Andina") == ["night_club", "gym"]
-    assert excluded_categories_for(exclusions, "ar", "embonor") == []
-    assert excluded_categories_for(exclusions, "cl", "andina") == []
+    # User, 2026-12-11: "they should be general, not just for arg"
+    for country, bottler in (("AR", "Andina"), ("cl", "embonor"), ("mx", "femsa")):
+        assert excluded_categories_for(general, {}, country, bottler) == ["night_club", "gym"]
 
 
-def test_config_carries_the_andina_ar_feedback():
-    andina = excluded_categories_for(CATEGORY_EXCLUSIONS, "ar", "andina")
+def test_bottler_additions_only_where_asked_and_on_top_of_general():
+    by_bottler = {"ar": {"andina": ["Hotel", "gym"]}}
 
-    # User, 2026-12-09: 40 categories, typos fixed against the AR Dataplor
-    assert len(andina) == 40
-    assert {"hotel", "gym", "night_club", "espresso_bar", "snack_bar"} <= set(andina)
-    assert all(" " not in c for c in andina)
+    assert excluded_categories_for(["gym"], by_bottler, "ar", "Andina") == ["gym", "hotel"]
+    assert excluded_categories_for(["gym"], by_bottler, "ar", "embonor") == ["gym"]
+    assert excluded_categories_for(["gym"], by_bottler, "cl", "andina") == ["gym"]
+    assert excluded_categories_for([], {}, "cl", "embonor") == []
+
+
+def test_config_carries_the_list_as_general():
+    # User, 2026-12-09: 40 categories from the Andina AR feedback, typos fixed against the
+    # AR Dataplor; 2026-12-11: general, with no bottler-only additions yet, plus 34 venues
+    # that do not buy on their own (airports, cinemas, big theatres, stadiums, theme parks)
+    assert len(GENERAL_CATEGORY_EXCLUSIONS) == 74
+    assert len(set(GENERAL_CATEGORY_EXCLUSIONS)) == 74
+    assert {"hotel", "gym", "night_club", "espresso_bar", "snack_bar"} <= set(
+        GENERAL_CATEGORY_EXCLUSIONS
+    )
+    assert {"airport", "movie_theater", "stadium", "theme_park"} <= set(
+        GENERAL_CATEGORY_EXCLUSIONS
+    )
+    # places that do sell stay (user, 2026-12-11: dinner_theater "is ok to keep it")
+    assert not {"dinner_theater", "children_amusement_center", "video_arcade"} & set(
+        GENERAL_CATEGORY_EXCLUSIONS
+    )
+    assert all(" " not in c for c in GENERAL_CATEGORY_EXCLUSIONS)
+    assert CATEGORY_EXCLUSIONS == {}
+    for country, bottler in (("ar", "andina"), ("cl", "embonor"), ("mx", "femsa")):
+        assert len(
+            excluded_categories_for(
+                GENERAL_CATEGORY_EXCLUSIONS, CATEGORY_EXCLUSIONS, country, bottler
+            )
+        ) == 74
 
 
 @pytest.mark.parametrize(
     ("country", "bottler", "expected"),
-    [("ar", "Andina", True), ("cl", "embonor", False)],
+    [
+        ("ar", "Andina", ["night_club", "pub"]),
+        ("cl", "embonor", ["night_club"]),
+    ],
 )
-def test_form_proposes_the_bottler_exclusions(country, bottler, expected):
+def test_form_proposes_general_plus_bottler_exclusions(country, bottler, expected):
     deps, *_ = make_deps()
     deps = type(deps)(
-        **{**deps.__dict__, "category_exclusions": {"ar": {"andina": ["night club"]}}}
+        **{
+            **deps.__dict__,
+            "general_category_exclusions": ["night club"],
+            "category_exclusions": {"ar": {"andina": ["pub"]}},
+        }
     )
     state = {"country": country, "bottler": bottler, "premise": "on_premise"}
 
     defaults = form_defaults(deps, state, CleaningMode.CLIENTES_BOTTLER)
 
-    assert defaults["excluded_categories"] == (["night_club"] if expected else [])
+    assert defaults["excluded_categories"] == expected
 
 
 def test_form_answer_normalizes_the_categories(tmp_path: Path):
@@ -162,7 +195,7 @@ def test_prefilter_drops_the_excluded_categories(tmp_path, parquet_file, clients
     assert qa["qa_ok"]
     assert (
         qa["eliminadas_por_motivo"][
-            "Categoría excluida a pedido del embotellador (business_category)"
+            "Categoría excluida de la prospección (business_category)"
         ]
         == 2
     )

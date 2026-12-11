@@ -28,8 +28,8 @@ INSIDE, OUTSIDE = "dentro", "fuera"
 EXISTENCE = ("high", "moderate", "low")
 HIGH_MODERATE = ("high", "moderate")
 OTHERS = "Otros"
-# Package QA reason for the categories the bottler asked to leave out (config category_exclusions)
-EXCLUDED_CATEGORY_REASON = "Categoría excluida a pedido del embotellador (business_category)"
+# Package QA reason for the categories left out of the prospection (config category_exclusions)
+EXCLUDED_CATEGORY_REASON = "Categoría excluida de la prospección (business_category)"
 
 # KO: what Coca-Cola sees, in the standardized format. No name, address,
 # coordinates or client data; dataplor_id is the shared key with the BOTTLER version
@@ -209,7 +209,7 @@ def package_qa(
     """Checks of the package before it goes to gold.
 
     ``scored_rows`` counts the priorización rows that stay; ``excluded_by_category`` the
-    ones the bottler asked to leave out (config ``category_exclusions``), already removed.
+    ones left out of the prospection (config ``category_exclusions``), already removed.
     """
     excluded = dict(sorted((excluded_by_category or {}).items(), key=lambda kv: (-kv[1], kv[0])))
     n_excluded = sum(excluded.values())

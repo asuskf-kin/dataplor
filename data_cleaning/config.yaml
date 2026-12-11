@@ -112,56 +112,104 @@ territory_filter:
   # true = también guardar los puntos fuera del territorio como territory_outside.parquet.
   save_outside: false
 
-# Categorías que el embotellador pidió sacar de SU prospección (sí venden bebidas, por eso no
-# van en domain/beverage_categories.py). Se quitan en el pre-filtro, antes de bronze, en los modos
-# geojson y clientes_bottler; el agente las propone en el formulario según país y bottler.
+# Categorías que se sacan de la prospección (sí venden bebidas, por eso no van en
+# domain/beverage_categories.py). Se quitan en el pre-filtro, antes de bronze, en los modos geojson y
+# clientes_bottler, y del paquete gold; el agente las propone en el formulario.
+# general: para todo país y bottler (usuario, 2026-12-11: "they should be general, not just for arg,
+# unless the user explicitely tells you otherwise"). Lista nacida del feedback Andina AR (2026-12-09),
+# corregida contra el Dataplor AR: espreso_bar -> espresso_bar, live music var -> live_music_bar,
+# sankc var -> snack_bar, welleness hostel -> wellness_hotel.
+# por_bottler: solo si la persona lo pide explícitamente para un bottler; se suma a general.
 # Formato: <pais ISO 2>: <bottler>: [business_category de Dataplor, con _ en vez de espacio].
 category_exclusions:
-  ar:
-    # Feedback Andina AR (usuario, 2026-12-09): "remover puntos que conversamos (categorias)".
-    # Corregidos contra el Dataplor AR: espreso_bar -> espresso_bar, live music var ->
-    # live_music_bar, sankc var -> snack_bar, welleness hostel -> wellness_hotel.
-    andina:
-      - disco
-      - dog_cafe
-      - espresso_bar
-      - extended_stay_hotel
-      - gastropub
-      - gay_bar
-      - gluten_free_restaurant
-      - gym
-      - high_school
-      - hoagie_restaurant
-      - hostel
-      - hotel
-      - ice_cream_shop
-      - inn
-      - internet_cafe
-      - karaoke_bar
-      - live_music_bar
-      - love_hotel
-      - meal_takeaway
-      - motel
-      - night_club
-      - pancake_house
-      - pastry_shop
-      - piano_bar
-      - private_school
-      - private_university
-      - pub
-      - public_school
-      - public_university
-      - resort_hotel
-      - school_lunch_center
-      - snack_bar
-      - stand_bar
-      - technical_university
-      - university
-      - vegan_restaurant
-      - vegetarian_restaurant
-      - wellness_hotel
-      - wine_bar
-      - youth_hostel
+  general:
+    - disco
+    - dog_cafe
+    - espresso_bar
+    - extended_stay_hotel
+    - gastropub
+    - gay_bar
+    - gluten_free_restaurant
+    - gym
+    - high_school
+    - hoagie_restaurant
+    - hostel
+    - hotel
+    - ice_cream_shop
+    - inn
+    - internet_cafe
+    - karaoke_bar
+    - live_music_bar
+    - love_hotel
+    - meal_takeaway
+    - motel
+    - night_club
+    - pancake_house
+    - pastry_shop
+    - piano_bar
+    - private_school
+    - private_university
+    - pub
+    - public_school
+    - public_university
+    - resort_hotel
+    - school_lunch_center
+    - snack_bar
+    - stand_bar
+    - technical_university
+    - university
+    - vegan_restaurant
+    - vegetarian_restaurant
+    - wellness_hotel
+    - wine_bar
+    - youth_hostel
+    # Usuario, 2026-12-11: lugares que no compran por sí mismos ("all types of theathres, stadiums,
+    # airports (the airport location directly, not stores inside an airport), amusement"; "Remove
+    # those who will not sell anything like big theaters"). Las tiendas dentro de un aeropuerto
+    # tienen su propia categoría y quedan. Quedan dinner_theater ("that is ok to keep it") y los
+    # lugares chicos que sí venden: children_amusement_center, indoor_playground, video_arcade,
+    # amusement_center, circus, fairground, amateur_theatre, puppet_theater, childrens_theater.
+    # Aeropuertos
+    - airport
+    - international_airport
+    - regional_airport
+    - domestic_airport
+    - civilian_passenger_airport
+    - military_airport
+    - airport_terminal
+    - airport_gate
+    - airstrip
+    - heliport
+    # Cines
+    - movie_theater
+    - imax_theater
+    - drive_in_movie_theater
+    - outdoor_movie_theatre
+    # Teatros y salas grandes (solo funciones; venta en concesión o nula)
+    - performing_arts_theater
+    - opera_house
+    - concert_hall
+    - ballet_theater
+    - drama_theater
+    - amphitheatre
+    - auditorium
+    # Compañías y productoras (oficinas, no punto de venta)
+    - theater_company
+    - theater_production
+    - opera_company
+    - performing_arts_group
+    # Estadios y pistas
+    - stadium
+    - arena
+    - greyhound_stadium
+    - race_course
+    - car_race_track
+    # Parques de diversiones
+    - amusement_park
+    - theme_park
+    - water_park
+    - amusement_park_ride
+  por_bottler: {}
 
 # Modo "clientes_bottler": deja los puntos de Dataplor a menos de radius_m de un cliente.
 client_filter:

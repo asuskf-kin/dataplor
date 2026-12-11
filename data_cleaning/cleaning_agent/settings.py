@@ -43,8 +43,11 @@ AGENT_SETTINGS = {
 # Defaults proposed to the human for each cleaning mode
 TERRITORY_SETTINGS = dict(config_data.get("territory_filter") or {})
 CLIENT_SETTINGS = dict(config_data.get("client_filter") or {})
-# Categories each bottler asked to leave out of its prospection: {pais: {bottler: [categories]}}
-CATEGORY_EXCLUSIONS = dict(config_data.get("category_exclusions") or {})
+# Categories left out of every prospection (general) and, only when a person asks for one
+# bottler, its additions: {pais: {bottler: [categories]}}
+_CATEGORY_EXCLUSIONS = dict(config_data.get("category_exclusions") or {})
+GENERAL_CATEGORY_EXCLUSIONS = [str(c) for c in _CATEGORY_EXCLUSIONS.get("general") or []]
+CATEGORY_EXCLUSIONS = dict(_CATEGORY_EXCLUSIONS.get("por_bottler") or {})
 # Paso 1 bottler: validación de la base de clientes (polígono del país, canal, destino)
 CLIENTS_BOTTLER_SETTINGS = dict(config_data.get("clients_bottler") or {})
 DATAMATCH_SETTINGS = {

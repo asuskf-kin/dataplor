@@ -61,11 +61,16 @@ close they are to current routes — and deliver it to the warehouse and to the 
   except `KEEP_CATEGORIES` (pharmacy, rest/truck stops, social clubs, confectionery…), plus the listed
   categories of mixed groups (clothing or hardware stores, playgrounds, tour agencies, `vacation_rental`…).
   A category not listed in a mixed group stays; a point without `business_category` stays.
-- Both also drop the categories the bottler asked to leave out of its prospection (`excluded_categories`,
-  proposed from `config.yaml` `category_exclusions.<pais>.<bottler>`; `domain/category_exclusions.py`).
-  These do sell beverages, so they are not in the global rule. Names are Dataplor's `business_category`
-  (spaces become `_`); counted under `excluded_category`, after the non-beverage step. ar/andina: 40
-  categories (bars, nightlife, lodging, gyms, schools, universities…; user, 2026-12-09). The `ninguno` mode
+- Both also drop the categories left out of the prospection (`excluded_categories`, proposed from
+  `config.yaml` `category_exclusions`: `general` for every country and bottler, plus
+  `por_bottler.<pais>.<bottler>` only when a person explicitly asks for one bottler (user, 2026-12-11);
+  `domain/category_exclusions.py`). These do sell beverages, so they are not in the non-beverage rule. Names are Dataplor's `business_category`
+  (spaces become `_`); counted under `excluded_category`, after the non-beverage step. General list: 74
+  categories: 40 from the Andina AR feedback (bars, nightlife, lodging, gyms, schools, universities…;
+  2026-12-09) and 34 venues that do not buy on their own (airports, cinemas, big theatres and concert halls,
+  theatre companies, stadiums, arenas, race tracks, theme and water parks; 2026-12-11). Shops inside an
+  airport keep their own category and stay; `dinner_theater` and small venues that sell (children's
+  amusement centres, indoor playgrounds, arcades, circus, fairground, small theatres) stay. The `ninguno` mode
   has no pre-filter, so it does not apply there.
 - A **tradicional** run also drops modern trade (`exclude_modern_trade`, proposed on when the intake says
   tradicional; `domain/modern_trade.py`): every point with `chain_name` or `chain_id`, and the modern
@@ -307,9 +312,9 @@ User, 2026-11-23 ("agrega este qa después de pasar los pasos"), adapted from th
   Iron/Bronze/Silver/Gold; no client column (`pos_id`, sales).
 
 ### 4.6 Gold delivery package (standardized format)
-- **Bottler's excluded categories** (`category_exclusions.<pais>.<bottler>`, §pre-filter) leave the priorización
+- **Excluded categories** (`category_exclusions`, general + per bottler, §pre-filter) leave the priorización
   first, so no file of the package carries them, even when the bronze predates the rule. The package QA counts
-  them as removed ("Categoría excluida a pedido del embotellador") and the deck's Dataplor total drops them.
+  them as removed ("Categoría excluida de la prospección") and the deck's Dataplor total drops them.
 - **Nearest client** (haversine BallTree) for every prospect → `ref_<column>_cercano`, `dist_ref_m`.
 - **Area**: `dentro` when `dist_ref_m ≤ 300`, else `fuera`.
 - **Priority**: 1 Dentro·High, 2 Dentro·Moderate, 3 Dentro·Low, 4 Fuera·High, 5 Fuera·Moderate, 6 Fuera·Low.

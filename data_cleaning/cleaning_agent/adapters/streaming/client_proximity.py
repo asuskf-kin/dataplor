@@ -55,7 +55,7 @@ class ClientProximityConfig:
     max_batches: int | None = None
     exclude_non_beverage: bool = True
     exclude_modern_trade: bool = False
-    # business_category values the bottler asked to leave out (config category_exclusions)
+    # business_category values left out of the prospection (config category_exclusions)
     excluded_categories: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:

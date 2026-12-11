@@ -7,7 +7,7 @@ PREFILTER_REASONS = {
     "invalid_coordinates": "Coordenadas inválidas o vacías",
     "dropped_by_status": "No activo o no abierto (dataplor_status / open_closed_status)",
     "non_beverage_category": "Categoría que no vende bebidas (business_category)",
-    "excluded_category": "Categoría excluida a pedido del embotellador (business_category)",
+    "excluded_category": "Categoría excluida de la prospección (business_category)",
     "modern_trade": "Canal moderno (cadena o formato moderno)",
     "outside_territory": "Fuera del territorio (GeoJSON)",
     "far_from_client": "Lejos de los clientes del bottler (radio)",
