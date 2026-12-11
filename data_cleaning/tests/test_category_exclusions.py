@@ -52,8 +52,11 @@ def test_config_carries_the_list_as_general():
     # User, 2026-12-09: 40 categories from the Andina AR feedback, typos fixed against the
     # AR Dataplor; 2026-12-11: general, with no bottler-only additions yet, plus 34 venues
     # that do not buy on their own (airports, cinemas, big theatres, stadiums, theme parks)
-    assert len(GENERAL_CATEGORY_EXCLUSIONS) == 74
-    assert len(set(GENERAL_CATEGORY_EXCLUSIONS)) == 74
+    # and 451 from the review of the cl/embonor gold (producers, suppliers, attractions...)
+    assert len(GENERAL_CATEGORY_EXCLUSIONS) == 525
+    assert len(set(GENERAL_CATEGORY_EXCLUSIONS)) == 525
+    assert {"alcohol_manufacturer", "zoo", "bottled_water_supplier", "tourist_attraction",
+            "wholesale_food_store"} <= set(GENERAL_CATEGORY_EXCLUSIONS)
     assert {"hotel", "gym", "night_club", "espresso_bar", "snack_bar"} <= set(
         GENERAL_CATEGORY_EXCLUSIONS
     )
@@ -64,6 +67,12 @@ def test_config_carries_the_list_as_general():
     assert not {"dinner_theater", "children_amusement_center", "video_arcade"} & set(
         GENERAL_CATEGORY_EXCLUSIONS
     )
+    # and the review keeps (user, 2026-12-11: "keep pharmacy and cake_shop"), plus the
+    # channels that sell food and drinks: liquor stores, clubs, catering, delivery
+    assert not {"pharmacy", "cake_shop", "liquor_store", "sports_club", "social_club",
+                "catering_service", "meal_delivery", "truck_stop"} & set(
+        GENERAL_CATEGORY_EXCLUSIONS
+    )
     assert all(" " not in c for c in GENERAL_CATEGORY_EXCLUSIONS)
     assert CATEGORY_EXCLUSIONS == {}
     for country, bottler in (("ar", "andina"), ("cl", "embonor"), ("mx", "femsa")):
@@ -71,7 +80,7 @@ def test_config_carries_the_list_as_general():
             excluded_categories_for(
                 GENERAL_CATEGORY_EXCLUSIONS, CATEGORY_EXCLUSIONS, country, bottler
             )
-        ) == 74
+        ) == 525
 
 
 @pytest.mark.parametrize(

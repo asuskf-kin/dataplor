@@ -16,6 +16,11 @@
   is ok to keep it") y los lugares chicos que venden (centros de entretención infantil, juegos, circo,
   ferias, teatros chicos). Las cadenas tipo McDonald's ya salen en corridas tradicional por
   `exclude_modern_trade` (`chain_name`/`chain_id`); no son una categoría.
+- Revisión de las 815 categorías del gold cl/embonor (usuario: "keep pharmacy and cake_shop. The others
+  must be excluded"): se suman 451 categorías de lugares que no compran productos KO (productores, viñas,
+  agua envasada y mayoristas de bebidas, proveedores, campos, atracciones, museos, zoológicos, gimnasios,
+  spas, canchas, alojamiento faltante, vida nocturna y juego, mayoristas, comercio no alimentario y
+  servicios). Quedan farmacias, cake_shop, botillerías, clubes, catering y delivery. Lista general: 525.
 - Corridas ya entregadas no cambian solas: el gold de cl/embonor (20261204) se armó sin la lista y tiene
   5.539 de sus 45.003 prospectos en estas categorías; reconstruirlo y reemplazarlo en Azure requiere el OK.
 

@@ -65,9 +65,12 @@ close they are to current routes — and deliver it to the warehouse and to the 
   `config.yaml` `category_exclusions`: `general` for every country and bottler, plus
   `por_bottler.<pais>.<bottler>` only when a person explicitly asks for one bottler (user, 2026-12-11);
   `domain/category_exclusions.py`). These do sell beverages, so they are not in the non-beverage rule. Names are Dataplor's `business_category`
-  (spaces become `_`); counted under `excluded_category`, after the non-beverage step. General list: 74
+  (spaces become `_`); counted under `excluded_category`, after the non-beverage step. General list: 525
   categories: 40 from the Andina AR feedback (bars, nightlife, lodging, gyms, schools, universities…;
-  2026-12-09) and 34 venues that do not buy on their own (airports, cinemas, big theatres and concert halls,
+  2026-12-09), 451 from the review of every category in the cl/embonor gold (producers, wineries,
+  bottled water and drink wholesalers, food suppliers, farms, attractions and museums, zoos, gyms, spas,
+  fields and pools, remaining lodging, nightlife and gambling, wholesale stores, non-food shops and
+  services; 2026-12-11; pharmacy, cake_shop, liquor stores, clubs, catering and delivery stay) and 34 venues that do not buy on their own (airports, cinemas, big theatres and concert halls,
   theatre companies, stadiums, arenas, race tracks, theme and water parks; 2026-12-11). Shops inside an
   airport keep their own category and stay; `dinner_theater` and small venues that sell (children's
   amusement centres, indoor playgrounds, arcades, circus, fairground, small theatres) stay. The `ninguno` mode
